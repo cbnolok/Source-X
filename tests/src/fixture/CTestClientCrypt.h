@@ -8,9 +8,10 @@
 
 // The encryption of the bytes a real client sends, for the fake clients. Written from references independent of the
 //  server: the papers of Blowfish and Twofish (checked by their test vectors), POL (pol-core/pol/crypt) and ClassicUO
-//  (Network/Encryption) for the modes and the keys of the clients, the decompiled 4.0.6 client (gold_client.exe), and
-//  the bytes the older clients send, captured from them. Never from the server's CCrypto: the cipher is part of the
-//  protocol, CCrypto is what the tests check.
+//  (Network/Encryption) for the modes and the keys of the clients, the decompiled 4.0.6 client (gold_client.exe), the
+//  code of the older clients (client_<version>.exe: the addresses cited are in those files), and the bytes the 1.25
+//  clients send, captured from them. Never from the server's CCrypto: the cipher is part of the protocol, CCrypto is
+//  what the tests check.
 // The server's packets aren't encrypted for the fake clients: they read them before the network output (the stream a
 //  Twofish client decrypts, by its MD5, isn't needed).
 
@@ -39,10 +40,17 @@ TestLoginCipher GetTestLoginCipher(dword dwVersion) noexcept;
 enum class TestGameCipher : byte
 {
     Login,              // Before 1.26.0: the login cipher, from the seed of the game connection (the 1.25 clients:
-                        //  the captures of t_CCrypto.cpp; POL and ClassicUO say Blowfish, wrongly for them).
-    Blowfish,           // 1.26.0 to 2.0.0.
-    BlowfishTwofish,    // 2.0.0x (a patch after 2.0.0) to 2.0.3: Blowfish, then Twofish on its bytes.
-    Twofish,            // From 2.0.4.
+                        //  the captures of t_CCrypto.cpp, and 1.25.37 at 0x004711c0; POL and ClassicUO say Blowfish,
+                        //  wrongly for them).
+    BlowfishOneTable,   // 1.26.0 and 1.26.0a: Blowfish from the first key, the only one (1.26.0: the object built at
+                        //  0x004b00d9 takes the table 0, and the send of 0x004affe0 never changes it).
+    BlowfishLateSwitch, // 1.26.0b: from the second key; the next one after the send that reaches the trigger, with the
+                        //  seed of the start (0x004b0ac0: after the bytes sent, 0x0040e6b0 with the first seeds).
+    Blowfish,           // 1.26.1 to 2.0.0b: the next key at the trigger, in the middle of a send, with the seeds of
+                        //  the second set (1.26.4 at 0x004b6460, 2.0.0 at 0x004bb730; POL and ClassicUO).
+    BlowfishTwofish,    // 2.0.0c to 2.0.3: Blowfish as before, then Twofish on its bytes (2.0.0c at 0x004bd530, 2.0.3b
+                        //  at 0x004c33b0).
+    Twofish,            // From 2.0.4 (0x00426570 in that one).
 };
 TestGameCipher GetTestGameCipher(dword dwVersion) noexcept;
 
@@ -76,19 +84,23 @@ public:
 
 // The Blowfish of the clients (POL's BlowFish, ClassicUO's BlowfishEncryption): 64-bit CFB, the keystream from a
 //  seed of 8 bytes. The keys and seeds are tables of the client: after 21036 bytes the client takes another key, and
-//  starts again from its seed.
+//  starts again from its seed, as its version does (TestGameCipher). A call of Encrypt is a send: the bytes of a
+//  packet, as the fake clients send them (a real client sends what it has encrypted when it empties its buffer, so the
+//  key of 1.26.0b changes at a point of the stream that depends on its sends).
 class CTestBlowfishStream
 {
     CTestBlowfish _cipher;
     std::array<byte, 8> _abSeed;
+    TestGameCipher _mode;
     size_t _uiTable;
     size_t _uiBlockPos;
     size_t _uiStreamPos;
 
     void SetTable(size_t uiTable, const byte* pbSeed) noexcept;
+    void NextTable(size_t uiSeedSet) noexcept;
 
 public:
-    CTestBlowfishStream() noexcept;
+    explicit CTestBlowfishStream(TestGameCipher mode) noexcept;     // One of Blowfish.
     void Encrypt(byte* pbData, size_t uiLen) noexcept;
 };
 

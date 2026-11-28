@@ -232,6 +232,7 @@ namespace
     constexpr size_t kuiBlowfishSeedLength = 8;
     constexpr size_t kuiBlowfishSeeds = 25;
     constexpr size_t kuiBlowfishFirstTable = 1;       // POL's CRYPT_GAMETABLE_START.
+    constexpr size_t kuiBlowfishOnlyTable = 0;        // Of 1.26.0 and 1.26.0a (TestGameCipher::BlowfishOneTable).
     constexpr size_t kuiBlowfishTableStep = 3;        // CRYPT_GAMETABLE_STEP.
     constexpr size_t kuiBlowfishTables = 11;          // CRYPT_GAMETABLE_MODULO.
     constexpr size_t kuiBlowfishTrigger = 21036;      // CRYPT_GAMETABLE_TRIGGER: the bytes before the next table.
@@ -373,7 +374,11 @@ TestGameCipher GetTestGameCipher(dword dwVersion) noexcept
 {
     if (dwVersion < 1'26'00'00)
         return TestGameCipher::Login;
-    if (dwVersion <= 2'00'00'00)
+    if (dwVersion < 1'26'00'02)
+        return TestGameCipher::BlowfishOneTable;
+    if (dwVersion < 1'26'01'00)
+        return TestGameCipher::BlowfishLateSwitch;
+    if (dwVersion < 2'00'00'03)
         return TestGameCipher::Blowfish;
     if (dwVersion < 2'00'04'00)
         return TestGameCipher::BlowfishTwofish;
@@ -470,7 +475,10 @@ void CTestBlowfish::EncryptBlock(dword& dwLeft, dword& dwRight) const noexcept
     dwLeft ^= _adwP[17];
 }
 
-CTestBlowfishStream::CTestBlowfishStream() noexcept : _abSeed{}, _uiTable(kuiBlowfishFirstTable), _uiBlockPos(0), _uiStreamPos(0)
+CTestBlowfishStream::CTestBlowfishStream(TestGameCipher mode) noexcept :
+    _abSeed{}, _mode(mode),
+    _uiTable((mode == TestGameCipher::BlowfishOneTable) ? kuiBlowfishOnlyTable : kuiBlowfishFirstTable),
+    _uiBlockPos(0), _uiStreamPos(0)
 {
     SetTable(_uiTable, &kbBlowfishSeeds[_uiTable * kuiBlowfishSeedLength]);
 }
@@ -484,15 +492,21 @@ void CTestBlowfishStream::SetTable(size_t uiTable, const byte* pbSeed) noexcept
     _uiStreamPos = 0;
 }
 
+void CTestBlowfishStream::NextTable(size_t uiSeedSet) noexcept
+{
+    _uiTable = (_uiTable + kuiBlowfishTableStep) % kuiBlowfishTables;
+    SetTable(_uiTable, &kbBlowfishSeeds[(uiSeedSet + _uiTable) * kuiBlowfishSeedLength]);
+}
+
 void CTestBlowfishStream::Encrypt(byte* pbData, size_t uiLen) noexcept
 {
+    // From 1.26.1, the next key at the trigger, the seed of the second set; 1.26.0b checks the bytes sent after the
+    //  send (0x004b0ac0: from 0x522C, the count goes back to 0), and takes the seed of the first set.
+    const bool fAtTrigger = (_mode == TestGameCipher::Blowfish) || (_mode == TestGameCipher::BlowfishTwofish);
     for (size_t i = 0; i < uiLen; ++i)
     {
-        if (_uiStreamPos == kuiBlowfishTrigger)
-        {
-            _uiTable = (_uiTable + kuiBlowfishTableStep) % kuiBlowfishTables;
-            SetTable(_uiTable, &kbBlowfishSeeds[(kuiBlowfishSeeds + _uiTable) * kuiBlowfishSeedLength]);
-        }
+        if (fAtTrigger && (_uiStreamPos == kuiBlowfishTrigger))
+            NextTable(kuiBlowfishSeeds);
         if (_uiBlockPos == 0)
         {
             dword dwLeft = ReadBE(&_abSeed[0]), dwRight = ReadBE(&_abSeed[4]);
@@ -506,6 +520,8 @@ void CTestBlowfishStream::Encrypt(byte* pbData, size_t uiLen) noexcept
         _uiBlockPos = (_uiBlockPos + 1) % kuiBlowfishSeedLength;
         ++_uiStreamPos;
     }
+    if ((_mode == TestGameCipher::BlowfishLateSwitch) && (_uiStreamPos >= kuiBlowfishTrigger))
+        NextTable(0);
 }
 
 CTestTwofish::CTestTwofish() noexcept : _adwK{}, _dwS0(0), _dwS1(0)
@@ -601,8 +617,8 @@ CTestClientCipher::CTestClientCipher(dword dwVersion, dword dwSeed, bool fGame)
     const TestGameCipher cipher = fGame ? GetTestGameCipher(dwVersion) : TestGameCipher::Login;
     if (cipher == TestGameCipher::Login)
         _login.emplace(dwVersion, dwSeed);
-    if ((cipher == TestGameCipher::Blowfish) || (cipher == TestGameCipher::BlowfishTwofish))
-        _blowfish.emplace();
+    if ((cipher != TestGameCipher::Login) && (cipher != TestGameCipher::Twofish))
+        _blowfish.emplace(cipher);
     if ((cipher == TestGameCipher::BlowfishTwofish) || (cipher == TestGameCipher::Twofish))
         _twofish.emplace(dwSeed);
 }

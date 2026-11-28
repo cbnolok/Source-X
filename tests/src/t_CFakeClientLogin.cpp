@@ -91,7 +91,7 @@ TEST_SUITE("Fixture login")
         CHECK(TestClientPacketLength(6'00'14'01, 0xB9) == 3);   // The features: a word, then a dword.
         CHECK(TestClientPacketLength(6'00'14'02, 0xB9) == 5);
         CHECK(TestClientPacketLength(6'00'01'06, 0x25) == 20);  // An item in a container: then its grid index.
-        CHECK(TestClientPacketLength(6'00'01'08, 0x25) == 21);
+        CHECK(TestClientPacketLength(6'00'01'07, 0x25) == 21);  // From 6.0.1.7 by its table (ClassicUO: 6.0.1.8).
         CHECK(TestClientPacketLength(7'00'08'99, 0xF3) == 24);  // An object: then the High Seas fields.
         CHECK(TestClientPacketLength(7'00'09'00, 0xF3) == 26);
         // The 1.25 clients, by their own table (client_1.25.36.exe at 0x004CDB74): it ends at 0xB9.
@@ -102,9 +102,35 @@ TEST_SUITE("Fixture login")
         CHECK(TestClientPacketLength(1'25'36'00, 0xB9) == 3);
         CHECK(TestClientPacketLength(1'25'36'00, 0xBF) == 0);
         CHECK(TestClientPacketLength(1'26'00'00, 0xBF) == -1);
-        // The version request, unknown to the clients to 1.26.4.
-        CHECK(TestClientPacketLength(1'26'04'00, 0xBD) == 0);
-        CHECK(TestClientPacketLength(2'00'00'00, 0xBD) == -1);
+        // The version request, known from 1.26.0.
+        CHECK(TestClientPacketLength(1'25'37'07, 0xBD) == 0);
+        CHECK(TestClientPacketLength(1'26'00'00, 0xBD) == -1);
+        // The tables of the clients (CTestPacketLengths.cpp): where the last ID changes, and the lengths that differ
+        //  from ClassicUO's.
+        CHECK(TestClientPacketLength(1'26'01'00, 0xC0) == 0);      // 1.26.1: to 0xBF.
+        CHECK(TestClientPacketLength(1'26'02'00, 0xC1) == -1);     // 1.26.2: to 0xC1.
+        CHECK(TestClientPacketLength(1'26'02'00, 0xC2) == 0);
+        CHECK(TestClientPacketLength(2'00'00'06, 0xC5) == 0);      // 2.0.0f: to 0xC4.
+        CHECK(TestClientPacketLength(2'00'00'07, 0xC6) == 1);      // 2.0.0g: to 0xC6.
+        CHECK(TestClientPacketLength(3'00'08'17, 0xD5) == 0);      // 3.0.8q: to 0xD4.
+        CHECK(TestClientPacketLength(3'00'08'19, 0xD8) == -1);     // 3.0.8s: to 0xD8.
+        CHECK(TestClientPacketLength(7'00'08'02, 0xF6) == 0);      // 7.0.8.2: to 0xF5.
+        CHECK(TestClientPacketLength(7'00'09'00, 0xF7) == -1);     // 7.0.9.0: to 0xF7.
+        CHECK(TestClientPacketLength(7'00'16'00, 0xF8) == 106);    // Not read from 7.0.16.0: ClassicUO's.
+        CHECK(TestClientPacketLength(1'26'04'02, 0xBC) == 2);      // The season: then the sound, from 1.26.4i.
+        CHECK(TestClientPacketLength(1'26'04'09, 0xBC) == 3);
+        CHECK(TestClientPacketLength(2'00'03'02, 0xC7) == -1);     // The particle effect: 49 bytes from 2.0.4c.
+        CHECK(TestClientPacketLength(2'00'04'03, 0xC7) == 49);
+        CHECK(TestClientPacketLength(3'00'03'01, 0xD1) == -1);     // The logout status: 2 bytes from 3.0.4m.
+        CHECK(TestClientPacketLength(3'00'04'13, 0xD1) == 2);
+        CHECK(TestClientPacketLength(4'00'00'17, 0xD9) == 202);    // 268 from 4.0.1a.
+        CHECK(TestClientPacketLength(4'00'01'01, 0xD9) == 268);
+        CHECK(TestClientPacketLength(4'00'06'01, 0x0B) == 266);    // The damage: 7 bytes from 4.0.7a (ClassicUO: 5.0.0a).
+        CHECK(TestClientPacketLength(4'00'07'01, 0x0B) == 7);
+        CHECK(TestClientPacketLength(4'00'09'02, 0x16) == 1);      // Variable from 4.0.10a (ClassicUO: 5.0.0a).
+        CHECK(TestClientPacketLength(4'00'10'01, 0x16) == -1);
+        CHECK(TestClientPacketLength(7'00'03'01, 0xF2) == -1);     // The time sync: 25 bytes from 7.0.4.0.
+        CHECK(TestClientPacketLength(7'00'04'00, 0xF2) == 25);
         for (const dword dwVersion : {dword(1'25'36'00), dword(2'00'00'00), CFakeClient::kdwDefaultVersion})
         {
             CAPTURE(dwVersion);

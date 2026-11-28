@@ -18,13 +18,19 @@
 
 namespace
 {
-    // A version of each cipher (CTestClientCrypt.h), at its ends.
+    // A version of each cipher (CTestClientCrypt.h), at its ends. Not 1.26.0 and 1.26.0a: their Blowfish keeps the
+    //  first key, the server takes the second one.
     constexpr dword kdwEncryptedVersions[] = {
-        1'26'00'00,     // Blowfish, the first.
-        1'26'04'00,     // Blowfish; the last client without the version request (0xBD).
-        2'00'00'00,     // Blowfish, the last.
-        2'00'01'00,     // Blowfish then Twofish.
+        1'26'00'02,     // 1.26.0b: Blowfish, the table switched late (the test stays below the 21036 bytes of it).
+        1'26'01'00,     // 1.26.1: Blowfish, the table switched at 21036 bytes, the first.
+        1'26'04'02,     // 1.26.4b: the last that reads 0xBC of 2 bytes.
+        1'26'04'09,     // 1.26.4i: the first that reads it of 3; of the keys of 1.26.4, the last without 0xBD.
+        2'00'00'02,     // 2.0.0b: Blowfish, the last.
+        2'00'00'03,     // 2.0.0c: Blowfish then Twofish, the first.
+        2'00'03'02,     // 2.0.3b: Blowfish then Twofish, the last.
         2'00'04'00,     // Twofish, the first.
+        3'00'08'17,     // 3.0.8q: the last that reads the address of 0xA8 in the order of the packet.
+        3'00'08'19,     // 3.0.8s: the first that reads it reversed.
         4'00'06'00,     // Twofish: the 4.0.6 client of the addresses cited by the fixture (gold_client.exe).
         CFakeClient::kdwDefaultVersion,     // Twofish, 7.0.45.65.
     };
@@ -34,7 +40,13 @@ namespace
         1'25'36'00,     // Its own.
         1'25'37'00,     // The standard one, of the later clients.
     };
+    // The server doesn't send the version request to the clients of keys to 1.26.4 (CClientLog.cpp).
     constexpr dword kdwLastWithoutVersion = 1'26'04'00;
+    // The order of the address in 0xA8: the clients read it reversed from 3.0.8s (CFakeClient.cpp). The login server
+    //  knows the version of the client from its keys, without the letter: it writes it to the 3.0.8 clients in the
+    //  order of 3.0.8a to 3.0.8q.
+    constexpr dword kdwReversedServerIP = 3'00'08'19;
+    constexpr dword kdwFirstReversedKeys = 4'00'00'00;  // The first keys after 3.0.8.
     constexpr dword kdwSeedWithVersion = 6'00'05'00;    // 0xEF reports the version (CFakeClient::ConnectLogin).
     // The season (0xBC), of 3 bytes from 1.26.4i (by its table at 0x0050e6e0); the clients from 1.26.0 to 1.26.4b
     //  read it of 2 bytes (1.26.4b at 0x0050a388), the season alone, and their handler ignores it (client_1.26.0.exe
@@ -103,31 +115,35 @@ TEST_SUITE("Fixture encrypted login")
                 // The server takes the encrypted clients only (UseNoCrypt=0, the default): it found the keys. The
                 //  version of the keys (without the patch: the keys don't change with it) goes with the account to the
                 //  game server.
+                const dword dwKeys = (dwVersion / 100) * 100;
                 REQUIRE(client.ConnectLogin());
-                CHECK(client.GetAccount()->m_TagDefs.GetKeyNum("clientversion") == (dwVersion / 100) * 100);
-                // The version request (0xBD), to a client that knows it and didn't report its version with the seed.
-                const bool fRequested = (dwVersion > kdwLastWithoutVersion) && (dwVersion < kdwSeedWithVersion);
+                CHECK(client.GetAccount()->m_TagDefs.GetKeyNum("clientversion") == dwKeys);
+                // The version request (0xBD), to a client of keys after 1.26.4 that didn't report its version with the
+                //  seed.
+                const bool fRequested = (dwKeys > kdwLastWithoutVersion) && (dwVersion < kdwSeedWithVersion);
                 CHECK(client.WasVersionRequested() == fRequested);
                 // The address of the server, as the client reads it (in the order of its version: the server knows
-                //  it from the keys).
+                //  it from the keys). Not by the 3.0.8 clients from 3.0.8s: their keys are of 3.0.8.
                 REQUIRE(!client.GetServerList().empty());
-                CheckServerIP(client);
+                if ((dwVersion < kdwReversedServerIP) || (dwKeys >= kdwFirstReversedKeys))
+                    CheckServerIP(client);
                 REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
                 CHECK(client.GetRelay().abIP[0] == 127);
                 CHECK(client.GetRelay().abIP[3] == 1);
 
                 // The game connection: the cipher of the version, found from the key of the relay.
                 REQUIRE(client.ConnectGame());
-                if (dwVersion > kdwLastWithoutVersion)
+                const dword dwKnown = (dwKeys > kdwLastWithoutVersion) ? dwVersion : dwKeys;
+                if (dwKeys > kdwLastWithoutVersion)
                     CHECK(client.GetNetState()->getReportedVersion() == dwVersion);
                 else
-                    CHECK(client.GetNetState()->getCryptVersion() == dwVersion);
+                    CHECK(client.GetNetState()->getCryptVersion() == dwKeys);
 
                 // The server decrypts the stream as it goes on: the steps.
                 CreateAndWalk(client, start, pt);
                 // The season of the world entry, to a client that reads it (the keys of 1.26.4 don't tell the patch:
                 //  not to a client of those keys that didn't report its version).
-                CHECK((client.CountSent(0xBC) != 0) == (dwVersion >= kdwSeasonSound));
+                CHECK((client.CountSent(0xBC) != 0) == (dwKnown >= kdwSeasonSound));
                 CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
             }
             CHECK(CObjBase::sm_iCount == uiObjs);

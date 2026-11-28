@@ -106,12 +106,15 @@ namespace
     // The 1.25 clients: 0x02 of 3 bytes (no fast walk key), 0x00 of 100 (no shirt and pants hues), by their table of the
     //  packet lengths (client_1.25.36.exe at 0x004CDB74, and 0x0047428D, where it writes 0x00); no 1.26 client checked.
     constexpr dword kdwFastWalkKey = 1'26'00'00;
-    // The clients to 1.26.4 don't know 0xBD (CTestPacketLengths.h): they neither answer nor send it.
-    constexpr dword kdwLastWithoutVersion = 1'26'04'00;
-    // The address of 0xA8 is read reversed from 4.0.0: the 4.0.6 client (gold_client.exe) at 0x00427510 takes it by
-    //  ntohl (0x0042fbf0) and ntohl again to ping it (0x00505dc0); in the order of the packet before (no older client
-    //  checked: the protocol docs give no order, ClassicUO reads it reversed for any version).
-    constexpr dword kdwReversedServerIP = 4'00'00'00;
+    // 0xBD, the version request, is answered from 1.26.0 (0x00496230 in that one answers "1.26.0"; it never sends it
+    //  unasked). After 1.26.4 the fake clients send it at the login unasked too, as ClassicUO (no client checked).
+    constexpr dword kdwVersionAnswer = 1'26'00'00;
+    constexpr dword kdwLastWithoutUnaskedVersion = 1'26'04'00;
+    // The address of 0xA8 is read reversed from 3.0.8s: the 4.0.6 client (gold_client.exe) at 0x00427510 takes it by
+    //  ntohl (0x0042fbf0) and ntohl again to ping it (0x00505dc0); 3.0.8s (at 0x004265e5) and 4.0.0a (0x00427806)
+    //  store it after the same ntohl. In the order of the packet before: 3.0.8q stores it at 0x004238b0 without it.
+    //  (The protocol docs give no order, ClassicUO reads it reversed for any version.)
+    constexpr dword kdwReversedServerIP = 3'00'08'19;
     constexpr dword kdwCharListFlags = 2'00'00'00;
     constexpr dword kdwSeedPacket = 6'00'04'00;         // 0xEF instead of the 4 bytes of the seed (POL's docs: 6.0.5.0).
     constexpr dword kdwFourNumbers = 5'00'06'05;        // The version string has 4 numbers, not a letter for the patch.
@@ -314,7 +317,7 @@ bool CFakeClient::ConnectLogin(const char* pcPassword)
     ReceiveRaw(vData);
 
     // The client answers the version request (0xBD) with its version, a null-terminated string.
-    if ((_dwVersion > kdwLastWithoutVersion) && SentSince(uiFirst, 0xBD) && !_pLoginState->isClosing())
+    if ((_dwVersion >= kdwVersionAnswer) && SentSince(uiFirst, 0xBD) && !_pLoginState->isClosing())
         Receive(CTestPacket::Variable(0xBD).StringNull(GetVersionString(_dwVersion)).Get());
 
     return SentSince(uiFirst, 0xA8) && (_bLoginError == 0xFF) && !_pLoginState->isClosing();
@@ -361,7 +364,7 @@ bool CFakeClient::ConnectGame()
     }
     vData.insert(vData.end(), vLogin.begin(), vLogin.end());
     ReceiveRaw(vData);
-    if ((_dwVersion > kdwLastWithoutVersion) && SentSince(uiFirst, 0xBD) && !_pState->isClosing())
+    if ((_dwVersion >= kdwVersionAnswer) && SentSince(uiFirst, 0xBD) && !_pState->isClosing())
         Receive(CTestPacket::Variable(0xBD).StringNull(GetVersionString(_dwVersion)).Get());
 
     return SentSince(uiFirst, 0xA9) && (_bLoginError == 0xFF) && !_pState->isClosing();
@@ -444,7 +447,7 @@ CChar* CFakeClient::EnterWorld(size_t uiFirst)
         Receive(CTestPacket::Variable(0xBF).Word(0x05).Dword(800).Dword(600).Get());   // The game window size.
         Receive(CTestPacket::Variable(0xBF).Word(0x0B).String("ENU", 3).Byte(0).Get()); // The language.
     }
-    if (_dwVersion > kdwLastWithoutVersion)
+    if (_dwVersion > kdwLastWithoutUnaskedVersion)
         Receive(CTestPacket::Variable(0xBD).StringNull(GetVersionString(_dwVersion)).Get());
     Receive(CTestPacket(0x09).Dword(dwSelf).Get());                                 // A click on the player.
     // (ClassicUO opens the chat too, 0xB5: not a part of the login.)
@@ -857,8 +860,9 @@ void CFakeClient::Read(const std::vector<byte>& vPacket)
                     }
                     _charList.vStarts.push_back(start);
                 }
-                // The flags, read by ClassicUO for any version; the clients before 2.0.0 read them if the packet has
-                //  them (no such client checked: the docs of the protocol, from 2003, give no version).
+                // The flags, read by ClassicUO for any version; not by 1.26.0 (0x0048f9d0 reads 5 chars, the start
+                //  locations, and no more), the first client that reads them not found: the clients before 2.0.0 read
+                //  them if the packet has them (the docs of the protocol, from 2003, give no version).
                 if ((_dwVersion >= kdwCharListFlags) || (reader.GetRemaining() > 0))
                     _charList.dwFlags = reader.Dword();
                 fCheckEnd = true;
