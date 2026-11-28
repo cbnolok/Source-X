@@ -4,15 +4,10 @@
 #include <string>
 #include <uofiles/uop_package.h>
 
-#if defined(UOFILES_ZLIB_SUBDIR_HEADER)
-#   include <zlib/zlib.h>
-#else
-#   include <zlib.h>
-#endif
-
 using uofiles_test::Bytes;
 using uofiles_test::TempFile;
 using uofiles_test::UopSlot;
+using uofiles_test::zlib_compress;
 
 namespace
 {
@@ -24,16 +19,6 @@ constexpr std::uint64_t kHash126 = 0xCA56456DE56F3D20ull;   // build/multicollec
 std::vector<std::uint8_t> bytes_of(const char* text)
 {
     return Bytes().text(text).data;
-}
-
-std::vector<std::uint8_t> zlib_compress(const std::vector<std::uint8_t>& plain)
-{
-    uLongf packed_size = compressBound(static_cast<uLong>(plain.size()));
-    std::vector<std::uint8_t> packed(packed_size);
-    const int result = compress(packed.data(), &packed_size, plain.data(), static_cast<uLong>(plain.size()));
-    REQUIRE(result == Z_OK);
-    packed.resize(packed_size);
-    return packed;
 }
 
 UopSlot plain_slot(std::uint64_t hash, const char* text)

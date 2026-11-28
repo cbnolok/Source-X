@@ -12,6 +12,7 @@
 #define UOFILES_TEST_FILES_H
 
 #include <algorithm>
+#include <doctest/doctest.h>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -20,6 +21,12 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+
+#if defined(UOFILES_ZLIB_SUBDIR_HEADER)
+#   include <zlib/zlib.h>
+#else
+#   include <zlib.h>
+#endif
 
 namespace uofiles_test
 {
@@ -104,6 +111,17 @@ public:
 private:
     std::string m_path;
 };
+
+/// The bytes compressed by zlib (compress(): a zlib stream, as the clients' UOP payloads).
+inline std::vector<std::uint8_t> zlib_compress(const std::vector<std::uint8_t>& plain)
+{
+    uLongf packed_size = compressBound(static_cast<uLong>(plain.size()));
+    std::vector<std::uint8_t> packed(packed_size);
+    const int result = compress(packed.data(), &packed_size, plain.data(), static_cast<uLong>(plain.size()));
+    REQUIRE(result == Z_OK);
+    packed.resize(packed_size);
+    return packed;
+}
 
 /// One entry to lay out in a hand-made UOP package. A slot with no payload is laid out as an empty (all-zero) slot.
 struct UopSlot

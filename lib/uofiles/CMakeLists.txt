@@ -29,23 +29,32 @@ set(UOFILES_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/binary_file.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/detail/bytes.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/error.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/multi.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/uop_hash.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/uop_package.h
 )
 set(UOFILES_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/binary_file.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/error.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/multi_collection.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/multi_files.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/multi_mul.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/uop_hash.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/uop_package.cpp
 )
 set(UOFILES_TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_files.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_multi_collection.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_multi_mul.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_multi_real.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_uop_hash.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_uop_package.cpp
 )
 # The consumer of the INTERFACE targets reads these to set source properties in its own directory.
-set(UOFILES_SOURCES ${UOFILES_SOURCES} PARENT_SCOPE)
-set(UOFILES_TEST_SOURCES ${UOFILES_TEST_SOURCES} PARENT_SCOPE)
+if(NOT UOFILES_TOP_LEVEL)
+    set(UOFILES_SOURCES ${UOFILES_SOURCES} PARENT_SCOPE)
+    set(UOFILES_TEST_SOURCES ${UOFILES_TEST_SOURCES} PARENT_SCOPE)
+endif()
 
 if(UOFILES_INTERFACE_SOURCES)
     add_library(uofiles INTERFACE)
