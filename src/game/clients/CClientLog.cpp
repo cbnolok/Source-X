@@ -895,6 +895,14 @@ bool CClient::xProcessClientSetup( CEvent * pEvent, uint uiLen )
 	GetNetState()->detectAsyncMode();
 	SetConnectType( m_Crypt.GetConnectType() );
 
+	if ( m_Crypt.GetConnectType() == CONNECT_LOGIN )
+	{
+		// the version of the client on the login server, for the packets it reads (the order of the ips in 0xA8, the
+		// version request): the one of its encryption, for an unencrypted client the ClientVersion of the server (it
+		// reports its own version later, if it can, and is refused if they differ)
+		GetNetState()->m_clientVersionNumber = (m_Crypt.GetEncryptionType() != ENC_NONE) ? m_Crypt.GetClientVerNumber() : g_Serv.m_ClientVersion.GetClientVerNumber();
+	}
+
 	if ( !xCanEncLogin() )
 	{
 		addLoginErr((uchar)((m_Crypt.GetEncryptionType() == ENC_NONE? PacketLoginError::EncNoCrypt : PacketLoginError::EncCrypt) ));
@@ -932,11 +940,12 @@ bool CClient::xProcessClientSetup( CEvent * pEvent, uint uiLen )
 				CAccount * pAcc = g_Accounts.Account_Find( szAccount );
 				if (pAcc)
 				{
-                    if (m_Crypt.GetClientVerNumber())
-                        pAcc->m_TagDefs.SetNum("clientversion", m_Crypt.GetClientVerNumber());
+                    const dword uiVersion = GetNetState()->getCryptVersion();
+                    if (uiVersion)
+                        pAcc->m_TagDefs.SetNum("clientversion", uiVersion);
 					if (GetNetState()->getReportedVersion())
                         pAcc->m_TagDefs.SetNum("reportedcliver", GetNetState()->getReportedVersion());
-                    else if (!m_Crypt.GetClientVerNumber() || m_Crypt.GetClientVerNumber() > kLastClientWithoutVersionRequest)
+                    else if (!uiVersion || uiVersion > kLastClientWithoutVersionRequest)
                         new PacketClientVersionReq(this); // Old clients cannot parse 0xBD; unknown clients still need probing.
 				}
 				else

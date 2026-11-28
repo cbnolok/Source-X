@@ -1,6 +1,7 @@
 #include "CTestScopes.h"
 #include "CTestEngine.h"
 #include "../../../src/game/CRegion.h"
+#include "../../../src/game/CServer.h"
 #include "../../../src/game/CServerConfig.h"
 #include "../../../src/game/CStartLoc.h"
 #include <algorithm>
@@ -19,6 +20,25 @@ CTestNoCryptScope::CTestNoCryptScope() : fPrev(g_Cfg.m_fUsenocrypt)
 CTestNoCryptScope::~CTestNoCryptScope()
 {
     g_Cfg.m_fUsenocrypt = fPrev;
+}
+
+CTestClientVersionScope::CTestClientVersionScope(const char* pszVersion) : _sPrev(g_Serv.m_sClientVersion.GetBuffer())
+{
+    _prev.SetClientVerFromOther(g_Serv.m_ClientVersion);
+    g_Serv.m_sClientVersion = pszVersion;
+    g_Serv.SetCryptVersion();
+    if (g_Serv.m_ClientVersion.GetClientVerNumber() == 0)
+    {
+        g_Serv.m_sClientVersion = _sPrev.c_str();
+        g_Serv.m_ClientVersion.SetClientVerFromOther(_prev);
+        throw std::runtime_error("CTestClientVersionScope: no keys of the version (CTestCryptKeysScope)");
+    }
+}
+
+CTestClientVersionScope::~CTestClientVersionScope()
+{
+    g_Serv.m_sClientVersion = _sPrev.c_str();
+    g_Serv.m_ClientVersion.SetClientVerFromOther(_prev);
 }
 
 CTestCryptKeysScope::CTestCryptKeysScope() : _vPrev(std::move(CCryptoKeysHolder::get()->client_keys))
