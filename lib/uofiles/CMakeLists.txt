@@ -49,6 +49,7 @@ set(UOFILES_SOURCES
 set(UOFILES_TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/codec_vectors.h
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_files.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_binary_file.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_map_uop.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_multi_collection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_multi_mul.cpp

@@ -73,8 +73,9 @@ if (map0.read_block(block_index, block, err) == uofiles::ReadStatus::found)
     /* a u32 header, then 64 cells of u16 tile, i8 z */;
 ```
 
-The objects are not copyable. Reads are `const` and can run from several threads: a file's positioned reads are
-serialized by its mutex, and a `ReadScratch` must not be shared between threads.
+The objects are not copyable. Reads are `const` and can run from several threads: each is a positioned system read
+(`pread`, or `ReadFile` at an offset), unbuffered and without a lock. A `ReadScratch` must not be shared between
+threads, and a file must not be opened or closed while another thread reads it.
 
 ## Tests
 

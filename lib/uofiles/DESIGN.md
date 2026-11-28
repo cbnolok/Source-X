@@ -22,7 +22,7 @@ here later.
 ```
 include/uofiles/
   error.h          Errc, Error, ReadStatus
-  binary_file.h    BinaryFile: read-only, 64-bit offsets, positioned reads behind a mutex
+  binary_file.h    BinaryFile: read-only, 64-bit offsets, positioned reads (pread, ReadFile at an offset)
   detail/bytes.h   little-endian field loads from a byte pointer (the callers check the bounds first)
   uop_hash.h       uop_hash(): lookup3 hashlittle2, as the clients
   uop_codec.h      decode_uop_payload(), UopCompression: none, zlib, Mythic, zlib+BWT
@@ -130,11 +130,23 @@ library with its own flags: the MSVC runtime, the sanitizers, `_NIGHTLYBUILD`, t
 would need its flags kept in step with every Sphere configuration. The standalone build is an ordinary static
 library with its own `/W4 /WX` or `-Werror` set.
 
-**`BinaryFile` on `FILE*`, positioned reads behind a mutex.** On Windows it uses `_fsopen(..., _SH_DENYWR)`, the same
-sharing as `CSFile`'s `OF_SHARE_DENY_WRITE`, and `_fseeki64`. Elsewhere it uses `fseeko` with a 64-bit `off_t`.
-`pread`/`ReadFile` with an offset would make the mutex unnecessary, but they need per-platform code. Memory mapping
-would give zero-copy reads, but a 32-bit address space cannot map every map of a server. Both can come later
-behind the same `read_at`.
+**`BinaryFile`: one positioned system read per `read_at`, unbuffered, no lock.** On POSIX it is `pread` on a
+descriptor (64-bit `off_t`); on Windows `ReadFile` with the offset in an `OVERLAPPED`, on a handle opened with
+`FILE_SHARE_READ`, the same sharing as `CSFile`'s `OF_SHARE_DENY_WRITE`. Several threads can read at once. It
+was first a `FILE*` with a seek and a read behind a mutex. Measured on the map blocks (196 bytes each, Sphere's
+most frequent read), the stdio buffer made random reads slower than `CSFile`'s unbuffered seek and read: each
+seek drops the buffer, and the next read fills 4 KB of it. Map 0 of the 2024 Classic Client, Nightly build:
+
+| map0 blocks read | `CSFile` seek + read | `FILE*` + mutex | `pread` |
+|---|---|---|---|
+| all, in file order | 600-1000 ns | 335 ns | 310-480 ns |
+| 200000 at random | 770-1600 ns | 2090 ns | 460-520 ns |
+| 5x5 areas (a view) | 670-1120 ns | 575 ns | 370-630 ns |
+
+The ranges are the runs of a busy machine; within each run `pread` takes about half the time of `CSFile`.
+The payloads that are read whole (multis, compressed chunks) do not use a buffer either. Memory mapping would
+give zero-copy reads, but a 32-bit address space cannot map every map of a server; it can come later behind the
+same `read_at`.
 
 **Dialects are explicit.** The Kingdom Reborn `MultiCollection.uop` lacks the `flag2` byte. The caller names the
 dialect: guessing it from a failed decode would turn a corrupt file into a wrong decode.
@@ -268,16 +280,16 @@ Reading `staidx` whole would cost about 9 MB for the six maps of the 2026 client
 each), against nothing today. So step 3 keeps it on demand, unless measurement shows a gain that justifies the
 memory.
 
-**Threads.** `BinaryFile` serializes its positioned reads with a mutex: a seek and a read on a shared `FILE*`.
-Sphere reads the client files from the main thread, so there is no contention, but every read pays the lock. If
-that shows in a profile, `pread`/`ReadFile` with an offset can replace the mutex without changing the API.
+**Threads.** `BinaryFile`'s reads are positioned system reads (`pread`, `ReadFile` at an offset): several threads
+can read the same file at once, without a lock. Opening and closing must not race with reads. The only lock is
+the one of the cache of compressed map chunks, which no client has.
 
 **Windows, MSVC and MinGW.** The library is clean under GCC and Clang with `-Wconversion -Wshadow -Wpedantic
 -Werror`, and every narrowing is an explicit cast. MinGW-w64 (GCC 16) builds it, and its tests pass under Wine.
 It has not been built with MSVC here, so `/W4 /WX` (C4267, C4244, C4996) is still to be checked by the CI.
-Paths are narrow strings: `_fsopen` takes them in the ANSI code page, as `CSFile` does, so a path that is not
-ASCII behaves as it does today. UTF-8 paths would need `_wfsopen` and a conversion. The 64-bit seeks use
-`_fseeki64`.
+Paths are narrow strings: `CreateFileA` takes them in the ANSI code page, as `CSFile` does, so a path that is
+not ASCII behaves as it does today. UTF-8 paths would need `CreateFileW` and a conversion. The 64-bit offsets go
+in the `OVERLAPPED` of each `ReadFile`.
 
 **Apple Clang.** The library uses C++20 features that Apple Clang 15 and later support: `std::span`,
 `std::endian`, and `std::filesystem` (tests only). It avoids `std::format`, `std::expected` and ranges, whose
