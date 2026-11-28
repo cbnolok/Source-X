@@ -2539,7 +2539,10 @@ bool PacketClientVersion::onReceive(CNetState* net)
 		net->detectAsyncMode();
 
 		DEBUG_MSG(("Getting CliVersionReported %u\n", version));
-		if ((g_Serv.m_ClientVersion.GetClientVerNumber() != 0) && (g_Serv.m_ClientVersion.GetClientVerNumber() != version))
+		// ClientVersion is the version of a row of keys (sphereCrypt.ini), without the patch (or the letter): the clients
+		// of those keys report theirs.
+		const dword dwAllowed = g_Serv.m_ClientVersion.GetClientVerNumber();
+		if ((dwAllowed != 0) && (dwAllowed != version) && (dwAllowed != (version / 100) * 100))
 			client->addLoginErr(PacketLoginError::BadVersion);
         //we have asked client version in serverlist to configure character list and game feature.
         if ( client->m_pAccount )
