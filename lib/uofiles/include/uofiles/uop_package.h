@@ -79,6 +79,9 @@ public:
 
     /// Reads the payload as stored in the file.
     bool read_stored(const UopEntry& entry, std::vector<std::uint8_t>& out, Error& err) const;
+    /// Reads out.size() bytes of the stored payload, from offset (counted from the start of the payload). Fails when
+    ///  they run past the stored size.
+    bool read_stored_at(const UopEntry& entry, std::uint64_t offset, std::span<std::uint8_t> out, Error& err) const;
     /// Reads the payload and decompresses it. A zlib payload must inflate to exactly entry.size bytes.
     ///  scratch, when given, holds the compressed bytes (reuse it to avoid an allocation per read).
     bool read(const UopEntry& entry, std::vector<std::uint8_t>& out, Error& err,

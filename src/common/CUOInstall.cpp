@@ -5,6 +5,7 @@
 #include "CLog.h"
 #include "CUOInstall.h"
 #include "CUOMultiSource.h"
+#include <uofiles/map.h>
 #include <sstream>
 
 #define MAP_MAX_SUPPORTED_INDEX 6
@@ -26,6 +27,34 @@ CUOInstall::~CUOInstall() = default;
 const CUOMultiSource& CUOInstall::GetMultiSource() const noexcept
 {
 	return *m_pMultiSource;
+}
+
+bool ReadMapUopAddresses(lpctstr ptcPath, int iMap, MapAddress (&addresses)[MAP_SUPPORTED_QTY])
+{
+	ADDTOCALLSTACK("ReadMapUopAddresses");
+	uofiles::MapUopFile file;
+	uofiles::Error err;
+	if (!file.open(ptcPath, (uint)iMap, err))
+	{
+		g_Log.EventError("Can't read the chunks of map%dLegacyMUL.uop: %s.\n", iMap, err.message.c_str());
+		return false;
+	}
+	const std::span<const uofiles::MapUopChunk> chunks = file.chunks();
+	size_t uiChunks = chunks.size();
+	if (uiChunks > MAP_SUPPORTED_QTY)
+	{
+		g_Log.EventError("map%dLegacyMUL.uop has %" PRIuSIZE_T " chunks of %u blocks: only the first %d are read.\n",
+			iMap, uiChunks, uofiles::kMapUopChunkBlocks, MAP_SUPPORTED_QTY);
+		uiChunks = MAP_SUPPORTED_QTY;
+	}
+	memset(addresses, 0, sizeof(addresses));
+	for (size_t x = 0; x < uiChunks; ++x)
+	{
+		addresses[x].dwFirstBlock = (uint)x * uofiles::kMapUopChunkBlocks;
+		addresses[x].dwLastBlock = addresses[x].dwFirstBlock + chunks[x].block_count - 1;
+		addresses[x].qwAdress = (int64)chunks[x].offset;
+	}
+	return true;
 }
 
 bool CUOInstall::OpenMultiCollection()
@@ -326,58 +355,67 @@ VERFILE_TYPE CUOInstall::OpenFiles( ullong ullMask )
 								{
 									m_IsMapUopFormat[index] = true;
 
-									dword dwHashLo, dwHashHi, dwCompressedSize, dwHeaderLenght, dwFilesInBlock, dwTotalFiles, dwLoop;
-									uint64 qwUOPPtr;
-
-									m_Maps[index].Seek(sizeof(dword) * 3, SEEK_SET);
-									m_Maps[index].Read(&dwHashLo, sizeof(dword));
-									m_Maps[index].Read(&dwHashHi, sizeof(dword));
-									qwUOPPtr = ((uint64)dwHashHi << 32) + dwHashLo;
-									m_Maps[index].Seek(sizeof(dword), SEEK_CUR);
-									m_Maps[index].Read(&dwTotalFiles, sizeof(dword));
-									m_Maps[index].Seek((int)qwUOPPtr, SEEK_SET);
-									dwLoop = dwTotalFiles;
-
-									while (qwUOPPtr > 0)
+									// Version 5 (the Classic Client has it from 7.0.50 at the latest) is read by uofiles. The parser below,
+									//  older, counts the entries down on every slot of the table: it misses the last chunks of a table with
+									//  empty slots between the used ones (map0 and map1 of the 2026 Classic Client).
+									dword dwUopVersion = 0;
+									m_Maps[index].Seek(sizeof(dword), SEEK_SET);
+									m_Maps[index].Read(&dwUopVersion, sizeof(dword));
+									if ((dwUopVersion != 5) || !ReadMapUopAddresses(m_Maps[index].GetFilePath(), index, m_UopMapAddress[index]))
 									{
-										m_Maps[index].Read(&dwFilesInBlock, sizeof(dword));
+										dword dwHashLo, dwHashHi, dwCompressedSize, dwHeaderLenght, dwFilesInBlock, dwTotalFiles, dwLoop;
+										uint64 qwUOPPtr;
+
+										m_Maps[index].Seek(sizeof(dword) * 3, SEEK_SET);
 										m_Maps[index].Read(&dwHashLo, sizeof(dword));
 										m_Maps[index].Read(&dwHashHi, sizeof(dword));
 										qwUOPPtr = ((uint64)dwHashHi << 32) + dwHashLo;
+										m_Maps[index].Seek(sizeof(dword), SEEK_CUR);
+										m_Maps[index].Read(&dwTotalFiles, sizeof(dword));
+										m_Maps[index].Seek((int)qwUOPPtr, SEEK_SET);
+										dwLoop = dwTotalFiles;
 
-										while ((dwFilesInBlock > 0) && (dwTotalFiles > 0))
+										while (qwUOPPtr > 0)
 										{
-											--dwTotalFiles;
-											--dwFilesInBlock;
-
+											m_Maps[index].Read(&dwFilesInBlock, sizeof(dword));
 											m_Maps[index].Read(&dwHashLo, sizeof(dword));
 											m_Maps[index].Read(&dwHashHi, sizeof(dword));
-											m_Maps[index].Read(&dwHeaderLenght, sizeof(dword));
-											m_Maps[index].Read(&dwCompressedSize, sizeof(dword));
+											qwUOPPtr = ((uint64)dwHashHi << 32) + dwHashLo;
 
-											MapAddress pMapAddress;
-											pMapAddress.qwAdress = (((uint64)dwHashHi << 32) + dwHashLo) + dwHeaderLenght;
-
-											m_Maps[index].Seek(sizeof(dword), SEEK_CUR);
-											m_Maps[index].Read(&dwHashLo, sizeof(dword));
-											m_Maps[index].Read(&dwHashHi, sizeof(dword));
-											uint64 qwHash = ((uint64)dwHashHi << 32) + dwHashLo;
-											m_Maps[index].Seek(sizeof(dword) + sizeof(word), SEEK_CUR);
-
-											for (dword x = 0; x < dwLoop; ++x)
+											while ((dwFilesInBlock > 0) && (dwTotalFiles > 0))
 											{
-												sprintf(verdata_str_buf, "build/map%dlegacymul/%.8u.dat", index, x);
-												if (HashFileName(verdata_str_buf) == qwHash)
+												--dwTotalFiles;
+												--dwFilesInBlock;
+
+												m_Maps[index].Read(&dwHashLo, sizeof(dword));
+												m_Maps[index].Read(&dwHashHi, sizeof(dword));
+												m_Maps[index].Read(&dwHeaderLenght, sizeof(dword));
+												m_Maps[index].Read(&dwCompressedSize, sizeof(dword));
+
+												MapAddress pMapAddress;
+												pMapAddress.qwAdress = (((uint64)dwHashHi << 32) + dwHashLo) + dwHeaderLenght;
+
+												m_Maps[index].Seek(sizeof(dword), SEEK_CUR);
+												m_Maps[index].Read(&dwHashLo, sizeof(dword));
+												m_Maps[index].Read(&dwHashHi, sizeof(dword));
+												uint64 qwHash = ((uint64)dwHashHi << 32) + dwHashLo;
+												m_Maps[index].Seek(sizeof(dword) + sizeof(word), SEEK_CUR);
+
+												for (dword x = 0; x < dwLoop; ++x)
 												{
-													pMapAddress.dwFirstBlock = x * 4096;
-													pMapAddress.dwLastBlock = (x * 4096) + (dwCompressedSize / 196) - 1;
-													m_UopMapAddress[index][x] = pMapAddress;
-													break;
+													sprintf(verdata_str_buf, "build/map%dlegacymul/%.8u.dat", index, x);
+													if (HashFileName(verdata_str_buf) == qwHash)
+													{
+														pMapAddress.dwFirstBlock = x * 4096;
+														pMapAddress.dwLastBlock = (x * 4096) + (dwCompressedSize / 196) - 1;
+														m_UopMapAddress[index][x] = pMapAddress;
+														break;
+													}
 												}
 											}
-										}
 
-										m_Maps[index].Seek((int)qwUOPPtr, SEEK_SET);
+											m_Maps[index].Seek((int)qwUOPPtr, SEEK_SET);
+										}
 									}
 								}//End of UOP Map parsing
 								else if (index == 0) // neither file exists, map0 is required

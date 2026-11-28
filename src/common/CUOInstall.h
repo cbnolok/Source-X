@@ -30,6 +30,9 @@ public:
 
 ullong HashFileName(CSString csFile);
 
+// Fills addresses with the chunks of a mapNLegacyMUL.uop of version 5, read by uofiles. Logs why it failed.
+bool ReadMapUopAddresses(lpctstr ptcPath, int iMap, MapAddress (&addresses)[MAP_SUPPORTED_QTY]);
+
 extern struct CUOInstall
 {
 	// "Software\\Origin Worlds Online\\Ultima Online\\1.0"

@@ -49,6 +49,14 @@ struct Error
     }
 };
 
+/// The result of reading one record (a multi, a map block) by its id.
+enum class ReadStatus : std::uint8_t
+{
+    found,      ///< Read (a multi possibly with no components).
+    missing,    ///< The file has no data for this id.
+    failed      ///< The file has the id but it could not be read or decoded; the Error says why.
+};
+
 } // namespace uofiles
 
 #endif // UOFILES_ERROR_H

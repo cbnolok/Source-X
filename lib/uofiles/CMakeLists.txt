@@ -29,6 +29,7 @@ set(UOFILES_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/binary_file.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/detail/bytes.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/error.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/map.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/multi.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/uop_hash.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/uop_package.h
@@ -36,6 +37,7 @@ set(UOFILES_HEADERS
 set(UOFILES_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/binary_file.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/error.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/map_uop.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/multi_collection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/multi_files.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/multi_mul.cpp
@@ -44,6 +46,7 @@ set(UOFILES_SOURCES
 )
 set(UOFILES_TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_files.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_map_uop.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_multi_collection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_multi_mul.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_multi_real.cpp

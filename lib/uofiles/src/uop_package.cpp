@@ -167,6 +167,19 @@ bool UopPackage::read_stored(const UopEntry& entry, std::vector<std::uint8_t>& o
     return m_file.read_at(entry.payload_offset(), out.data(), out.size(), err);
 }
 
+bool UopPackage::read_stored_at(const UopEntry& entry, std::uint64_t offset, std::span<std::uint8_t> out,
+                                Error& err) const
+{
+    if ((offset > entry.stored_size) || (out.size() > entry.stored_size - offset))
+    {
+        err.set(Errc::read_failed, "'" + m_file.path() + "': " + std::to_string(out.size()) + " bytes at " +
+                                       std::to_string(offset) + " of the payload in slot " + std::to_string(entry.slot) +
+                                       ", which has " + std::to_string(entry.stored_size));
+        return false;
+    }
+    return m_file.read_at(entry.payload_offset() + offset, out.data(), out.size(), err);
+}
+
 bool UopPackage::read(const UopEntry& entry, std::vector<std::uint8_t>& out, Error& err,
                       std::vector<std::uint8_t>* scratch) const
 {

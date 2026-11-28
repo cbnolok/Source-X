@@ -47,14 +47,6 @@ struct MultiComponent
 static_assert(sizeof(MultiComponent) == 16, "MultiComponent is the 16-byte multi.mul record");
 static_assert(std::is_trivially_copyable_v<MultiComponent> && std::is_standard_layout_v<MultiComponent>);
 
-/// The result of reading one multi.
-enum class ReadStatus : std::uint8_t
-{
-    found,      ///< Read (possibly with no components).
-    missing,    ///< The file has no data for this id.
-    failed      ///< The file has the id but it could not be read or decoded; the Error says why.
-};
-
 /// Buffers reused across reads, to avoid allocating per multi. Not shared between threads.
 struct ReadScratch
 {
