@@ -276,6 +276,33 @@ TEST_SUITE("Fixture login")
         }
     }
 
+    TEST_CASE("The login by the packets: a key of the relay that starts with 0xEF, read with 0x91, isn't a new seed")
+    {
+        // The key is a hash of the server name and the account name (UseAuthID): accounts until one has a key that starts
+        //  as the new seed (0xEF). The client sends the key and 0x91 at once, as ClassicUO: the server reads them together.
+        CTestNoCryptScope nocrypt;
+        for (const dword dwVersion : {dword(2'00'00'00), CFakeClient::kdwDefaultVersion})
+        {
+            CAPTURE(dwVersion);
+            bool fFound = false;
+            for (int i = 0; (i < 4096) && !fFound; ++i)
+            {
+                CFakeClient client(dwVersion, CFakeClient::Unconnected{}, "fixturekey" + std::to_string(i));
+                REQUIRE(client.ConnectLogin());
+                REQUIRE(client.SelectServer());
+                if ((client.GetRelay().dwKey >> 24) != 0xEF)
+                    continue;
+                fFound = true;
+                INFO("account ", std::string(client.GetAccount()->GetName()));
+                CHECK(client.ConnectGame());
+                CHECK(client.GetLoginError() == 0xFF);
+                CHECK(client.GetNetState()->getReportedVersion() == dwVersion);
+                CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+            }
+            REQUIRE(fFound);
+        }
+    }
+
     TEST_CASE("The login by the packets: a wrong password is refused by the login server")
     {
         CTestNoCryptScope nocrypt;

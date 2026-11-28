@@ -16,6 +16,20 @@
 #define NETWORK_SEEDLEN_OLD		(sizeof( dword ))
 #define NETWORK_SEEDLEN_NEW		(1 + (sizeof( dword ) * 5))
 
+// The new seed (0xEF, NETWORK_SEEDLEN_NEW bytes) holds the version of the client after the seed: 4 numbers (major,
+//  minor, revision, patch) in a dword each, big endian, far below 2^24. The 4-byte seed of a client may start with 0xEF
+//  too (the key of the relay, on the game connection), with the login packet that follows in the same data (0x91): no
+//  version there, the top byte of its first "number" is the 0xEF of the key, or encrypted data.
+static bool IsNewSeedVersion(const byte* pSeed) noexcept
+{
+    for (size_t i = 0; i < 4; ++i)
+    {
+        if (pSeed[1 + (sizeof(dword) * (1 + i))] != 0)
+            return false;
+    }
+    return true;
+}
+
 
 CNetworkInput::CNetworkInput(void) : m_thread(nullptr)
 {
@@ -604,7 +618,7 @@ bool CNetworkInput::processUnknownClientData(CNetState* state, Packet* buffer)
         dword seed = 0;
 
         DEBUGNETWORK(("%x:Client connected with a seed length of %u ([0]=0x%x)\n", state->id(), uiOrigRemainingLength, (uint)(pOrigRemainingData[0])));
-        if (state->m_newseed || (pOrigRemainingData[0] == XCMD_NewSeed && uiOrigRemainingLength >= NETWORK_SEEDLEN_NEW))
+        if (state->m_newseed || (pOrigRemainingData[0] == XCMD_NewSeed && uiOrigRemainingLength >= NETWORK_SEEDLEN_NEW && IsNewSeedVersion(pOrigRemainingData)))
         {
             DEBUGNETWORK(("%x:Receiving new client login handshake.\n", state->id()));
 
