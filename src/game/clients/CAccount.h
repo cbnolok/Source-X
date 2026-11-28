@@ -213,6 +213,7 @@ public:
 	* @return true if success, false otherwise.
 	*/
 	bool SetAutoResDisp(CClient *pClient);
+	bool SetAutoResDisp(dword uiCryptVersion, dword uiReportedVersion);	// by either version of the client (0: unknown)
 	/**
 	* @brief Check the current resdisp.
 	* @param what the resdisp to check.

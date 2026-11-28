@@ -3044,6 +3044,22 @@ byte CClient::Setup_ListReq( const char * pszAccName, const char * pszPassword, 
 		return PacketLoginError::Blocked;	//Setup_Start() returns false only when login blocked by Return 1 in @Login
 	}*/
 
+	if ( g_Cfg.m_fAutoResDisp )
+	{
+		// the resdisp of the client, for the features and the flags of the char list: on the first char list of the
+		// game server, its version is still the one of the login, in the tags of the account (set after this)
+		const CNetState* pNetState = GetNetState();
+		if ( pNetState->getCryptVersion() || pNetState->getReportedVersion() )
+			m_pAccount->SetAutoResDisp(this);
+		else
+		{
+			const dword uiVersion = (dword)(m_pAccount->m_TagDefs.GetKeyNum("clientversion"));
+			const dword uiVersionReported = (dword)(m_pAccount->m_TagDefs.GetKeyNum("reportedcliver"));
+			if ( uiVersion || uiVersionReported )
+				m_pAccount->SetAutoResDisp(uiVersion, uiVersionReported);
+		}
+	}
+
     dword dwFeatureFlags;
     dword dwCliVer = m_Crypt.GetClientVerNumber();
     if ( dwCliVer && (dwCliVer < 1260000) )

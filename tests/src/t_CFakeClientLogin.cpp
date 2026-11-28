@@ -13,9 +13,11 @@
 #include "../../src/game/clients/CAccount.h"
 #include "../../src/game/clients/CClient.h"
 #include "../../src/game/CServer.h"
+#include "../../src/game/CServerConfig.h"
 #include "../../src/game/game_enums.h"
 #include <ostream>
 #include <string>
+#include <utility>
 
 namespace
 {
@@ -247,6 +249,48 @@ TEST_SUITE("Fixture login")
                     CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
                 }
             }
+        }
+    }
+
+    TEST_CASE("The login of a new account with AutoResDisp: the first char list is for the expansion of the client")
+    {
+        // AutoResDisp (the default) sets the RESDISP of the account by the version of its client: before the char list,
+        //  whose features (0xB9) and flags (0xA9) come from it, as at the next login.
+        CTestNoCryptScope nocrypt;
+        CTestRunModeScope run;
+        REQUIRE(g_Cfg.m_fAutoResDisp);
+        const CPointMap pt = CTestEngine::Point(120, 150);
+        CTestStartLocScope start(kpcArea.data(), kpcInn.data(), pt);
+        DefinePlayerBodies();
+        const dword uiObjs = CObjBase::sm_iCount;
+
+        // The first version of the expansions of the scale of the server (MINCLIVER_*).
+        for (const auto& [dwVersion, resdisp] : {std::pair<dword, RESDISPLAY_VERSION>{5'00'09'01, RDS_ML},
+                                                std::pair<dword, RESDISPLAY_VERSION>{CFakeClient::kdwDefaultVersion, RDS_TOL}})
+        {
+            CAPTURE(dwVersion);
+            {
+                CFakeClient first(dwVersion, CFakeClient::Unconnected{});
+                ConnectToGame(first, dwVersion);
+                CHECK(int(first.GetAccount()->GetResDisp()) == int(resdisp));
+                const std::string sAccount(first.GetAccount()->GetName());
+                const dword dwFeatures = first.GetFeatures();
+                const dword dwFlags = first.GetCharList().dwFlags;
+
+                CFakeClient::CharCreation creation;
+                creation.bStartLoc = byte(start.GetIndex());
+                REQUIRE(first.CreateChar(creation) != nullptr);
+                CHECK(int(first.GetAccount()->GetResDisp()) == int(resdisp));
+                first.Disconnect();
+
+                CFakeClient next(dwVersion, CFakeClient::Unconnected{}, sAccount);
+                ConnectToGame(next, dwVersion);
+                CHECK(next.GetFeatures() == dwFeatures);
+                CHECK(next.GetCharList().dwFlags == dwFlags);
+                CHECK_MESSAGE(first.GetDesyncs().empty(), Join(first.GetDesyncs()));
+                CHECK_MESSAGE(next.GetDesyncs().empty(), Join(next.GetDesyncs()));
+            }
+            CHECK(CObjBase::sm_iCount == uiObjs);
         }
     }
 

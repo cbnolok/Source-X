@@ -1,6 +1,7 @@
 #include "../../common/crypto/CMD5.h"
 #include "../../common/sphere_library/CSRand.h"
 #include "../../common/CLog.h"
+#include "../../common/CUOClientVersion.h"
 //#include "../../common/CException.h" // included in the precompiled header
 //#include "../../common/CExpression.h" // included in the precompiled header
 //#include "../../common/CScriptParserBufs.h" // included in the precompiled header via CExpression.h
@@ -1112,19 +1113,32 @@ bool CAccount::SetAutoResDisp(CClient *pClient)
 		return false;
 
 	const CNetState* pNS = pClient->GetNetState();
-	if (pNS->isClientVersionNumber(MINCLIVER_TOL))
+	return SetAutoResDisp(pNS->getCryptVersion(), pNS->getReportedVersion());
+}
+
+bool CAccount::SetAutoResDisp(dword uiCryptVersion, dword uiReportedVersion)
+{
+	ADDTOCALLSTACK("CAccount::SetAutoResDisp");
+	// as CNetState::isClientVersionNumber: the version of the encryption or the reported one
+	const auto isClientVersionNumber = [uiCryptVersion, uiReportedVersion](dword uiVersion) -> bool
+	{
+		return (uiCryptVersion && (CUOClientVersion(uiCryptVersion) >= CUOClientVersion(uiVersion))) ||
+			(uiReportedVersion && (CUOClientVersion(uiReportedVersion) >= CUOClientVersion(uiVersion)));
+	};
+
+	if (isClientVersionNumber(MINCLIVER_TOL))
 		return SetResDisp(RDS_TOL);
-	else if (pNS->isClientVersionNumber(MINCLIVER_HS))
+	else if (isClientVersionNumber(MINCLIVER_HS))
 		return SetResDisp(RDS_HS);
-	else if (pNS->isClientVersionNumber(MINCLIVER_SA))
+	else if (isClientVersionNumber(MINCLIVER_SA))
 		return SetResDisp(RDS_SA);
-	else if (pNS->isClientVersionNumber(MINCLIVER_ML))
+	else if (isClientVersionNumber(MINCLIVER_ML))
 		return SetResDisp(RDS_ML);
-	else if (pNS->isClientVersionNumber(MINCLIVER_SE))
+	else if (isClientVersionNumber(MINCLIVER_SE))
 		return SetResDisp(RDS_SE);
-	else if (pNS->isClientVersionNumber(MINCLIVER_AOS))
+	else if (isClientVersionNumber(MINCLIVER_AOS))
 		return SetResDisp(RDS_AOS);
-	else if (pNS->isClientVersionNumber(MINCLIVER_LBR))
+	else if (isClientVersionNumber(MINCLIVER_LBR))
 		return SetResDisp(RDS_LBR);
 	else
 		return SetResDisp(RDS_T2A);
