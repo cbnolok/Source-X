@@ -10,7 +10,7 @@
 *  entry per multi, named "build/multicollection/%06u.bin": u32 id, u32 part count, then per part u16 tile, i16 x,
 *  i16 y, i16 z, u8 not_drawn, u8 flag2 (missing in the Kingdom Reborn dialect), u32 n, n x u32 string ids. The entry
 *  ends exactly after its last part. The package also holds "build/multicollection/housing.bin", the house
-*  customization tables (read raw).
+*  customization tables (housing.h).
 *
 * Both sources decode to the same component record: on the 2024 Classic Client, which ships both, every multi.mul
 *  record holds flags = (not_drawn ? 0 : 1) and its second dword = flag2 of the matching MultiCollection part.
@@ -23,6 +23,7 @@
 
 #include "binary_file.h"
 #include "error.h"
+#include "housing.h"
 #include "uop_package.h"
 #include <cstdint>
 #include <span>
@@ -165,6 +166,8 @@ public:
                     std::vector<MultiStringRef>* strings = nullptr) const;
     /// The bytes of housing.bin, decompressed (missing when the package has none).
     ReadStatus read_housing(std::vector<std::uint8_t>& out, Error& err) const;
+    /// housing.bin, decoded (missing when the package has none; out is then left with no table present).
+    ReadStatus read_housing(HousingTables& out, Error& err) const;
 
 private:
     UopPackage m_package;

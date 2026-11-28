@@ -11,6 +11,10 @@
 
 
 class PacketHouseDesign;
+namespace uofiles
+{
+    struct HousingTables;
+}
 
 class CItemMultiCustom : public CItemMulti
 {
@@ -79,8 +83,15 @@ private:
     int8 CalculateLevel(int8 z);
     void ClearFloor(int8 iFloor);
 
-private:
+public:
     using ValidItemsContainer = std::map<ITEMID_TYPE, uint>;	// ItemID, FeatureMask
+
+    // The items and multis of the house design tables that players can place (IsValidItem), with the feature mask
+    //  a client needs for them (the txt form: 0 for none). A tile in more than one table takes the mask of the last,
+    //  in this order: doors, misc, floors, teleprts, roof, walls, stairs, then the stair multis.
+    static void ReadValidItems(const uofiles::HousingTables& tables, ValidItemsContainer& items);
+
+private:
     static ValidItemsContainer sm_mapValidItems;
 
     static bool LoadValidItems();

@@ -17,6 +17,8 @@
 #include "../triggers.h"
 #include "CItemContainer.h"
 #include "CItemMultiCustom.h"
+#include <initializer_list>
+#include <uofiles/housing.h>
 
 /////////////////////////////////////////////////////////////////////////////
 
@@ -1936,131 +1938,59 @@ bool CItemMultiCustom::LoadValidItems()
     if (!sm_mapValidItems.empty())	// already loaded?
         return true;
 
-    static constexpr const char * sm_szItemFiles[][32] =
-    {
-        // list of files containing valid items
-        { "doors.txt", "Piece1", "Piece2", "Piece3", "Piece4", "Piece5", "Piece6", "Piece7", "Piece8", nullptr },
-        { "misc.txt", "Piece1", "Piece2", "Piece3", "Piece4", "Piece5", "Piece6", "Piece7", "Piece8", nullptr },
-        { "floors.txt", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", nullptr },
-        { "teleprts.txt", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", nullptr },
-        { "roof.txt", "North", "East", "South", "West", "NSCrosspiece", "EWCrosspiece", "NDent", "EDent", "SDent", "WDent", "NTPiece", "ETPiece", "STPiece", "WTPiece", "XPiece", "Extra Piece", nullptr },
-        { "walls.txt", "South1", "South2", "South3", "Corner", "East1", "East2", "East3", "Post", "WindowS", "AltWindowS", "WindowE", "AltWindowE", "SecondAltWindowS", "SecondAltWindowE", nullptr },
-        { "stairs.txt", "Block", "North", "East", "South", "West", "Squared1", "Squared2", "Rounded1", "Rounded2", nullptr },
-        { nullptr },
-        // list of files containing valid multis
-        { "stairs.txt", "MultiNorth", "MultiEast", "MultiSouth", "MultiWest", nullptr },
-        { nullptr }
-    };
-
-    CSVRowData csvDataRow;
-    bool fMultiFile = false;
-    int iFileIndex = 0;
-    int i = 0;
-
-    EXC_TRY("LoadCSVFiles");
-
-    for (i = 0; sm_szItemFiles[i][0] != nullptr || !fMultiFile; ++i, ++iFileIndex)
-    {
-        if (sm_szItemFiles[i][0] == nullptr)
-        {
-            fMultiFile = true;
-            --iFileIndex;
-            continue;
-        }
-
-        CSVFile& curCSV = g_Install.m_CsvFiles[iFileIndex];
-        if (!curCSV.IsFileOpen() && !g_Install.OpenFile(curCSV, sm_szItemFiles[i][0], OF_READ | OF_SHARE_DENY_WRITE))
-            continue;
-
-        while (curCSV.ReadNextRowContent(csvDataRow))
-        {
-            for (int ii = 1; sm_szItemFiles[i][ii] != nullptr; ++ii)
-            {
-                const std::string& strCurRow = csvDataRow[sm_szItemFiles[i][ii]];
-                if (strCurRow.empty() || !IsDigit(strCurRow[0]))
-                    continue;
-
-                auto iconv = Str_ToU(strCurRow.c_str(), 10);
-                if (!iconv.has_value())
-                {
-                    g_Log.EventWarn("Invalid number in file '%s', row=%d. Skipping.\n", sm_szItemFiles[i][0], curCSV.GetCurrentRow());
-                    continue;
-                }
-                ITEMID_TYPE itemid = (ITEMID_TYPE)*iconv;
-                if (itemid <= 0 || itemid >= ITEMID_MULTI)
-                    continue;
-
-                if (fMultiFile)
-                {
-                    itemid = (ITEMID_TYPE)(itemid + ITEMID_MULTI);
-                    if (itemid <= ITEMID_MULTI || itemid > ITEMID_MULTI_MAX)
-                        continue;
-                }
-
-                const std::string& strFeatureMask = csvDataRow["FeatureMask"];
-                if (strFeatureMask.empty())
-                {
-                    sm_mapValidItems[itemid] = 0;
-                    g_Log.EventWarn("No FeatureMask in file '%s', row=%d.\n", sm_szItemFiles[i][0], curCSV.GetCurrentRow());
-                    continue;
-                }
-                iconv = Str_ToU(strFeatureMask.c_str(), 10);
-
-                if (!iconv.has_value())
-                {
-                    g_Log.EventWarn("Invalid FeatureMask number in file '%s', row=%d. Skipping.\n", sm_szItemFiles[i][0], curCSV.GetCurrentRow());
-                    continue;
-                }
-                sm_mapValidItems[itemid] = *iconv;
-            }
-        }
-
-        g_Install.m_CsvFiles[iFileIndex].Close();
-    }
+    EXC_TRY("LoadValidItems");
+    uofiles::HousingTables tables;
+    g_Install.ReadHouseDesignTables(tables);
+    ValidItemsContainer items;
+    ReadValidItems(tables, items);
 
     // make sure we have at least 1 item
-    sm_mapValidItems[ITEMID_NOTHING] = 0xFFFFFFFF;
+    items[ITEMID_NOTHING] = 0xFFFFFFFF;
+    sm_mapValidItems.swap(items);
     return true;
     EXC_CATCH;
-
-    EXC_DEBUG_START;
-    g_Log.EventDebug("file index=%d\n", iFileIndex);
-    g_Log.EventDebug("file name '%s'\n", sm_szItemFiles[i][0]);
-
-    tchar* pszRowFull = Str_GetTemp();
-    tchar* pszHeaderFull = Str_GetTemp();
-    int iErrCode = 0;
-    for (CSVRowData::iterator itCsv = csvDataRow.begin(), end = csvDataRow.end(); itCsv != end; ++itCsv)
-    {
-        if (Str_TempLength() < Str_ConcatLimitNull(pszHeaderFull, "\t", Str_TempLength()))
-        {
-            iErrCode = 1;
-            break;
-        }
-        if (Str_TempLength() < Str_ConcatLimitNull(pszHeaderFull, itCsv->first.c_str(), Str_TempLength()))
-        {
-            iErrCode = 2;
-            break;
-        }
-
-        if (Str_TempLength() < Str_ConcatLimitNull(pszRowFull, "\t", Str_TempLength()))
-        {
-            iErrCode = 3;
-            break;
-        }
-        if (Str_TempLength() < Str_ConcatLimitNull(pszRowFull, itCsv->second.c_str(), Str_TempLength()))
-        {
-            iErrCode = 4;
-            break;
-        }
-    }
-    if (iErrCode)
-        g_Log.EventDebug("Dump of csvData aborted. ErrCode: %d.\n", iErrCode);
-
-    g_Log.EventDebug("header count '%" PRIuSIZE_T "', header text '%s'\n", csvDataRow.size(), pszRowFull);
-    g_Log.EventDebug("column count '%" PRIuSIZE_T "', row text '%s'\n", csvDataRow.size(), pszHeaderFull);
-    EXC_DEBUG_END;
     return false;
+}
+
+void CItemMultiCustom::ReadValidItems(const uofiles::HousingTables& tables, ValidItemsContainer& items)
+{
+    ADDTOCALLSTACK("CItemMultiCustom::ReadValidItems");
+    using uofiles::HousingList;
+    using uofiles::HousingTileType;
+
+    auto addTiles = [&items](const uofiles::HousingTable& table, std::initializer_list<HousingList> lists, bool fMulti)
+    {
+        for (const uofiles::HousingPiece& piece : table.pieces)
+        {
+            if (piece.mask == uofiles::HousingMask::invalid)
+                continue;   // A FeatureMask that is not a number: the piece is left out.
+            for (const HousingList list : lists)
+            {
+                for (const uofiles::HousingSlot& slot : table.list(piece, list))
+                {
+                    uint uiId = slot.id;
+                    if ((uiId == 0) || (uiId >= (uint)ITEMID_MULTI))
+                        continue;
+                    if (fMulti)
+                    {
+                        uiId += (uint)ITEMID_MULTI;
+                        if (uiId > (uint)ITEMID_MULTI_MAX)
+                            continue;
+                    }
+                    items[static_cast<ITEMID_TYPE>(uiId)] = piece.feature_mask;
+                }
+            }
+        }
+    };
+
+    static constexpr HousingTileType kItemTables[] =
+    {
+        HousingTileType::door, HousingTileType::misc, HousingTileType::floor, HousingTileType::teleporter,
+        HousingTileType::roof, HousingTileType::wall, HousingTileType::stairs
+    };
+    for (const HousingTileType type : kItemTables)
+        addTiles(tables[type], {HousingList::solid, HousingList::window}, false);
+    addTiles(tables[HousingTileType::stairs], {HousingList::multi}, true);
 }
 
 void CItemMultiCustom::CSphereMultiCustom::LoadFrom(CItemMultiCustom::CDesignDetails * pDesign)

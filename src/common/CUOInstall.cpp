@@ -6,6 +6,7 @@
 #include "CLog.h"
 #include "CUOInstall.h"
 #include "CUOMultiSource.h"
+#include <uofiles/housing.h>
 #include <uofiles/map.h>
 #include <sstream>
 
@@ -78,6 +79,118 @@ bool CUOInstall::OpenMultiCollection()
 	const CSString sPath(fileProbe.GetFilePath());
 	fileProbe.Close();
 	return m_pMultiSource->OpenMultiCollection(sPath.GetBuffer());
+}
+
+void CUOInstall::ReadHouseDesignTables(uofiles::HousingTables& tables)
+{
+	ADDTOCALLSTACK("CUOInstall::ReadHouseDesignTables");
+	HouseDesignPaths txtPaths;
+	for (size_t i = 0; i < txtPaths.size(); ++i)
+	{
+		const std::string sName(uofiles::housing_text_file_name(static_cast<uofiles::HousingTileType>(i + 1)));
+		CSFile fileProbe;
+		if (OpenFile(fileProbe, sName.c_str(), OF_READ | OF_SHARE_DENY_WRITE))
+		{
+			txtPaths[i] = fileProbe.GetFilePath();
+			fileProbe.Close();
+		}
+	}
+	ReadHouseDesignTables(tables, txtPaths, m_pMultiSource.get());
+}
+
+void CUOInstall::ReadHouseDesignTables(uofiles::HousingTables& tables, const HouseDesignPaths& txtPaths,
+	const CUOMultiSource* pMultiSource)
+{
+	ADDTOCALLSTACK("CUOInstall::ReadHouseDesignTables");
+	static_assert(std::tuple_size_v<HouseDesignPaths> == uofiles::kHousingTileTypeCount);
+
+	std::string sNoText;	// The names of the txt files not found.
+	bool fNoText[uofiles::kHousingTileTypeCount] = {};
+	auto appendName = [](std::string& sList, uofiles::HousingTileType type)
+	{
+		if (!sList.empty())
+			sList += ", ";
+		sList += uofiles::housing_text_file_name(type);
+	};
+
+	for (size_t i = 0; i < txtPaths.size(); ++i)
+	{
+		const auto type = static_cast<uofiles::HousingTileType>(i + 1);
+		uofiles::HousingTable& table = tables[type];
+		table.clear();
+		const std::string& sPath = txtPaths[i];
+		if (sPath.empty())
+		{
+			fNoText[i] = true;
+			appendName(sNoText, type);
+			continue;
+		}
+
+		std::vector<uofiles::HousingTextIssue> issues;
+		uofiles::Error err;
+		if (!uofiles::read_housing_text(sPath, type, table, issues, err))
+		{
+			g_Log.EventError("Can't read the house design table %s: %s. Its pieces can't be placed.\n",
+				std::string(uofiles::housing_text_file_name(type)).c_str(), err.message.c_str());
+			continue;
+		}
+		for (const uofiles::HousingTextIssue& issue : issues)
+		{
+			if (issue.kind == uofiles::HousingTextIssue::Kind::column_count)
+			{
+				g_Log.EventWarn("File '%s', line %u: %u cells, the header has %u. The lines from there on are skipped.\n",
+					sPath.c_str(), issue.line, issue.cells, issue.columns);
+			}
+			else if (issue.column == "FeatureMask")
+			{
+				g_Log.EventWarn("Invalid FeatureMask number in file '%s', line %u. Skipping the line.\n",
+					sPath.c_str(), issue.line);
+			}
+			else
+			{
+				g_Log.EventWarn("Invalid number in file '%s', line %u, column '%s'. Skipping it.\n",
+					sPath.c_str(), issue.line, issue.column.c_str());
+			}
+		}
+		for (const uofiles::HousingPiece& piece : table.pieces)
+		{
+			const bool fHasTiles = (piece.slot_count[0] + piece.slot_count[1] + piece.slot_count[2]) != 0;
+			if (fHasTiles && (piece.mask == uofiles::HousingMask::empty))
+				g_Log.EventWarn("No FeatureMask in file '%s', line %u.\n", sPath.c_str(), piece.line);
+		}
+	}
+	if (sNoText.empty())
+		return;
+
+	// housing.bin, for the tables with no txt file.
+	uofiles::HousingTables fromBin;
+	uofiles::Error err;
+	const uofiles::ReadStatus status =
+		(pMultiSource != nullptr) ? pMultiSource->ReadHousing(fromBin, err) : uofiles::ReadStatus::missing;
+	if (status == uofiles::ReadStatus::failed)
+		g_Log.EventError("Can't read the house design tables of MultiCollection.uop: %s.\n", err.message.c_str());
+
+	std::string sFromBin, sNone;
+	for (size_t i = 0; i < txtPaths.size(); ++i)
+	{
+		if (!fNoText[i])
+			continue;
+		const auto type = static_cast<uofiles::HousingTileType>(i + 1);
+		uofiles::HousingTable& binTable = fromBin[type];
+		if ((status != uofiles::ReadStatus::found) || !binTable.present)
+		{
+			appendName(sNone, type);
+			continue;
+		}
+		for (uofiles::HousingPiece& piece : binTable.pieces)
+			piece.feature_mask = uofiles::housing_text_feature_mask(piece.feature_mask);
+		tables[type] = std::move(binTable);
+		appendName(sFromBin, type);
+	}
+	if (!sFromBin.empty())
+		g_Log.Event(LOGL_EVENT, "House design tables read from housing.bin of MultiCollection.uop: %s.\n", sFromBin.c_str());
+	if (!sNone.empty())
+		g_Log.EventWarn("House design tables found neither as txt files nor in housing.bin: %s. Their pieces can't be placed.\n", sNone.c_str());
 }
 
 CSString CUOInstall::GetFullExePath( lpctstr pszName ) const

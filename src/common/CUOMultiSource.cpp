@@ -115,3 +115,15 @@ CUOMultiSource::Result CUOMultiSource::Read(MULTI_TYPE id, CUOMultiItemRec_HS** 
     *piQty = uiQty;
     return result;
 }
+
+uofiles::ReadStatus CUOMultiSource::ReadHousing(uofiles::HousingTables& tables, uofiles::Error& err) const
+{
+    ADDTOCALLSTACK("CUOMultiSource::ReadHousing");
+    if (!_files.multi_collection().is_open())
+    {
+        for (uofiles::HousingTable& table : tables.tables)
+            table.clear();
+        return uofiles::ReadStatus::missing;
+    }
+    return _files.multi_collection().read_housing(tables, err);
+}

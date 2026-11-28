@@ -63,6 +63,10 @@ public:
     //  *piQty is still the number of records of its index entry, with zeroed components (as CUOMulti kept it).
     Result Read(MULTI_TYPE id, CUOMultiItemRec_HS** ppItems, uint* piQty) const;
 
+    // Reads housing.bin of MultiCollection.uop, the tables of the house design tool, with the feature masks as the file
+    //  gives them (missing when MultiCollection.uop is not open or has no housing.bin).
+    uofiles::ReadStatus ReadHousing(uofiles::HousingTables& tables, uofiles::Error& err) const;
+
 private:
     uofiles::MultiFiles _files;
 };

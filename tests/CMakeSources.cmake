@@ -8,6 +8,7 @@ set(SPHERE_TESTS_SOURCES
     tests/src/t_CItemBase.cpp
     tests/src/t_CResourceRef.cpp
     tests/src/t_UOFiles.cpp
+    tests/src/t_HouseDesign.cpp
 )
 source_group(tests FILES ${SPHERE_TESTS_SOURCES})
 

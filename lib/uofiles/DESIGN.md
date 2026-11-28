@@ -28,6 +28,7 @@ include/uofiles/
   uop_codec.h      decode_uop_payload(), UopCompression: none, zlib, Mythic, zlib+BWT
   uop_package.h    UopPackage, UopEntry, UopReadBuffers
   multi.h          MulMultiFile, MultiCollectionFile, MultiFiles, MultiComponent, ReadScratch
+  housing.h        HousingTables: housing.bin (decode_housing_bin) and the txt files (parse_housing_text)
   map.h            MapUopFile, MapUopChunk, map_uop_chunk_name/hash
 src/               one .cpp per reader
 tests/             doctest cases, test_files.h (hand-made bytes, temporary files, the real-client gates)
@@ -136,6 +137,40 @@ pointers, against the 1 MB table. `m_Maps` keeps the package open too, as a `CSF
 `CUOMapList` (open, size, extension): one more file descriptor per UOP map, no code changed there. The
 alternative, a table filled by the library, was the previous version: it kept the scan and the 1 MB.
 
+**House design: each table from its txt file, else from `housing.bin`.** `CUOInstall::ReadHouseDesignTables` reads
+each of the 7 tables from its txt file when the install has one, so an install with the txt files reads what it
+read before, and `housing.bin` is not opened. `housing.bin` fills only the tables whose txt file is missing: an
+install whose client files come without them (the Enhanced Client and Kingdom Reborn ship only `housing.bin`), or
+with some txt files deleted. Before, a missing table gave players nothing to place from it. Its feature masks are converted to the txt form: the client grants a piece when it has any bit of the
+mask, and 0x1 means "no expansion" (always granted), while Sphere checks every bit (`IsValidItem`), so 0x1 becomes
+0. The other masks are single bits, the same either way. The alternatives set aside:
+- `housing.bin` first: it lacks 3 items of the txt files (section 4), numbers the misc categories differently, and
+  the txt files are the form shards edit.
+- `housing.bin` only when no txt file is there: an install missing one file would lose that table. For a complete
+  install the two rules are the same.
+- A txt file that is there but can't be read (no two header lines with as many cells) is not replaced by
+  `housing.bin`: the error is logged and the table stays empty. The old reader skipped such a file without a word.
+  Filling it from `housing.bin` would hide a broken edit behind other data.
+
+**The txt files: a strict tab-separated reader, not `CSVFile`.** The tables are read by `parse_housing_text`
+(lines, cells between the tabs, columns by name; the rules are in `housing.h`). The oracle is a copy of the old
+`LoadValidItems` with `CSVFile` (`tests/src/t_HouseDesign.cpp`): on the stock files of the 2024, 2026, 7.0.20, Gold
+and Mondain's Legacy clients both give the same items with the same masks (3143, 3176, 2966, 1968 and 2144 items).
+On other files the new reader differs on purpose, each case tested:
+- an empty cell is a cell. `CSVFile` dropped it, so the line had one cell less than the header, and the table
+  ended there;
+- quotes and brackets do not group cells;
+- a number is digits only, up to 4294967295. The old one went through `Str_ToU`, whose base 10 falls into base 16
+  (section 7): `12a` read as 202, `1.5` as 15, a FeatureMask `abc` as 2748;
+- 0xA0 is not whitespace, and there is no limit of 64 columns or 4096 characters per line;
+- the warnings name the line of the file, once per line, instead of `CSVFile`'s row index once per item; a new
+  warning says where a table ends early. The last line of the 7.0.20 misc.txt has spaces in place of a tab: it
+  ended the table before too, and nothing comes after it;
+- the file is looked for with `OpenFile` as before, but opening no longer parses it: a file with a broken header
+  in the preferred or the client path is read (and fails) instead of falling through to the CD path.
+`CSVFile` is now used by the oracle only, and could be removed with it. Keeping `CSVFile` and its rules was set
+aside: they are Sphere's, and the library takes no Sphere code.
+
 **Inside Sphere, sources rather than a static library.** The INTERFACE target makes every Sphere target compile the
 library with its own flags: the MSVC runtime, the sanitizers, `_NIGHTLYBUILD`, the warning set. A static library
 would need its flags kept in step with every Sphere configuration. The standalone build is an ordinary static
@@ -177,15 +212,36 @@ and `src/game/uo_files`:
 | `verdata.mul` | `CVerDataMul` | none: no current client ships it | Nothing to add. |
 | `hues.mul` | listed in `VERFILE_*`, but not in the mask `OpenFiles` is called with | - | Not read. |
 | `mobtypes.txt` | `CUOMobTypes` (UseMobTypes) | still a text file in the 2026 client | Borderline (an optional feature): left out. |
-| `doors/misc/floors/teleprts/roof/walls/stairs.txt` | `CItemMultiCustom::LoadValidItems` (house design) | `housing.bin` in `MultiCollection.uop`, a binary form of the same 7 tables; the Classic Client still ships the txt files, the Enhanced Client and Kingdom Reborn ship only `housing.bin` | Borderline: `housing.bin` is read raw (`read_housing`), not decoded. Its layout is analysed below. |
+| `doors/misc/floors/teleprts/roof/walls/stairs.txt` | `CItemMultiCustom::LoadValidItems` (house design) | `housing.bin` in `MultiCollection.uop`, a binary form of the same 7 tables; the Classic Client still ships the txt files, the Enhanced Client and Kingdom Reborn ship only `housing.bin` | Added (`housing.h`): the txt files and `housing.bin`. Sphere reads each table from its txt file, else from `housing.bin` (section 3). |
 | art, gumps, animations, sounds, textures, light, EC facets | never read by the server | - | Out of scope. |
 
 `housing.bin` (zlib, about 41 KB): `u32 tile_type_count`, then per tile type `u32 tile_type`, `u32 piece_count`,
 then per piece `u32 category, group, feature_mask, tooltip_cliloc` and three lists, each `u32 n` then n pairs
-`{u32 slot, u32 id}`: solid tiles, multis, window tiles. The file is consumed exactly. The 2024 client's has 7 tile
-types (the 7 txt tables), 424 pieces, 3567 tile references and 74 multi references (UODynamapper,
-`docs/client_research/ghidra-housing/results/uosa_housing.md`). Decoding it would let Sphere's house designer run
-on an install without the txt files. Which source wins when both exist would need a decision, as for the multis.
+`{u32 slot, u32 id}`: solid tiles, multis, window tiles. The file is consumed exactly (UODynamapper,
+`docs/client_research/ghidra-housing/results/uosa_housing.md`). The 2024 Classic Client's has the 7 tile types of
+the 7 txt tables and 424 pieces (41060 bytes), the 2026 one's 429 (41568 bytes); the Enhanced Clients of the same
+years have the same file. Kingdom Reborn's has 312 pieces (30924 bytes). Every mask is one bit: 0x1 (no expansion),
+0x40, 0x80, 0x200, 0x10000, 0x40000, 0x80000 or 0x400000.
+
+**The two forms compared.** Only the 2024 and 2026 Classic Clients ship both, and they are not identical (gated
+checks: `tests/src/t_HouseDesign.cpp` and `tests/t_housing.cpp`, `UOFILES_CC_DIR`):
+- The items Sphere takes from them: `housing.bin` gives 3140 of the 3143 items of the 2024 txt files (3173 of 3176
+  in 2026), each with the same mask once 0x1 is read as 0. The 3 others are only in the txt files: 17369 and 17370
+  (misc.txt) and 39890 (walls.txt). No item is only in `housing.bin`.
+- Piece by piece (category, group, mask, the slots of each list, and the cliloc where the txt file has a TID
+  column; doors, floors, teleprts and stairs.txt have none), 2024 client:
+
+| Table | txt pieces | `housing.bin` pieces | Alike | The others |
+|---|---|---|---|---|
+| stairs | 19 | 19 | 19 | |
+| roof | 36 | 36 | 36 | |
+| doors | 37 | 37 | 37 | |
+| floors | 58 | 58 | 56 | 2 pieces with their tiles in other slots |
+| walls | 182 | 180 | 171 | 6 with their tiles in other slots; 5 txt and 3 `housing.bin` pieces with no match by their tiles |
+| teleprts | 1 | 1 | 1 | |
+| misc | 95 | 93 | 62 | 28 numbered in another category or group (from category 16 on), 3 with their tiles in other slots; 4 txt and 2 `housing.bin` pieces with no match |
+
+  The 2026 client differs in walls (186, 184, 171) and misc (96, 94, 62).
 
 ## 5. Migration plan
 
@@ -244,8 +300,9 @@ ini, so that a smaller file is logged at start-up instead of failing at the firs
 ### Step 7. Optional files
 
 - `mobtypes.txt`: a small text parser (`MobTypes`). Sphere keeps the setting.
-- House design: decode `housing.bin` into the same tables `CItemMultiCustom::LoadValidItems` builds from the txt
-  files, and pick which source wins.
+- House design (done): `CItemMultiCustom::LoadValidItems` reads the tables with `parse_housing_text`, and
+  `housing.bin` for those without a txt file (section 3). The tables from `housing.bin` hold the tile ids by slot,
+  as the client's tool shows them, if Sphere's designer ever needs more than the set of valid items.
 
 ### What stays in Sphere
 
@@ -330,3 +387,8 @@ otherwise.
 7. **32-bit offsets.** `CServerMapBlock::Load` keeps the block offset in a `dword`, the old UOP parser sought with
    `(int)` (gone with it), and `ReadMulIndex` computes `(int)(id * 12)`. A file over 2 GB would be misread. The real files are far
    from that (map0 is about 90 MB).
+8. **Base 10 falls into base 16 in `cstr_to_num`** (`sphere_library/sstring.cpp`, used by `Str_ToU`, `Str_ToI` and
+   the script parser). `case 10:` has no `break`: the decimal loop stops at the first character that is not a
+   digit, and the hex loop goes on from there with the same accumulator. `Str_ToU("12a", 10)` is 202,
+   `Str_ToU("abc", 10)` is 2748, and the dots are skipped (`"1.5"` is 15). The house design reader no longer uses it;
+   the fix belongs to Sphere's number parsing and is not made here.

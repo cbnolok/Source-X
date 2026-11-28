@@ -1,8 +1,8 @@
 # uofiles
 
 Readers for the Ultima Online client data files. C++20, no dependency on Sphere: zlib is the only external library.
-SphereServer uses it through thin adapters (`src/common/CUOMultiSource`, `OpenMapUop` and `ReadMapUopBlock` in
-`src/common/CUOInstall.cpp`); other projects can build it on its own.
+SphereServer uses it through thin adapters (`src/common/CUOMultiSource`, `OpenMapUop`, `ReadMapUopBlock` and
+`CUOInstall::ReadHouseDesignTables` in `src/common/CUOInstall.cpp`); other projects can build it on its own.
 
 What it reads today:
 
@@ -10,9 +10,10 @@ What it reads today:
 |---|---|---|
 | UOP packages (`*.uop`), versions 4 and 5 | `uop_package.h`, `uop_hash.h`, `uop_codec.h` | Entry table, lookup by name hash; payloads stored plain, zlib, Mythic or zlib+BWT. |
 | `multi.idx` / `multi.mul` | `multi.h` (`MulMultiFile`) | 12- and 16-byte (High Seas) records, layout given or detected. |
-| `MultiCollection.uop` | `multi.h` (`MultiCollectionFile`) | Classic/Enhanced Client and Kingdom Reborn dialects; `housing.bin` read raw. |
+| `MultiCollection.uop` | `multi.h` (`MultiCollectionFile`) | Classic/Enhanced Client and Kingdom Reborn dialects; `housing.bin` raw or decoded. |
 | Both multi sources | `multi.h` (`MultiFiles`) | One call; `multi.mul` first by default. |
 | `mapNLegacyMUL.uop` | `map.h` (`MapUopFile`) | The terrain blocks, by chunk, versions 4 and 5; compressed chunks decoded and cached. |
+| `housing.bin`, `doors.txt` and the other house design tables | `housing.h` (`HousingTables`) | The 7 tables of the house customization tool, from `housing.bin` or from the tab-separated txt files, in one form: pieces and their tiles by slot. |
 
 Every reader opens its file by reading only its index (or UOP entry table) and reads the records on demand.
 
@@ -73,6 +74,19 @@ if (map0.read_block(block_index, block, err) == uofiles::ReadStatus::found)
     /* a u32 header, then 64 cells of u16 tile, i8 z */;
 ```
 
+```cpp
+#include <uofiles/housing.h>
+
+uofiles::HousingTables tables;                // from housing.bin: collection.read_housing(tables, err)
+std::vector<uofiles::HousingTextIssue> issues;   // the cells and lines a txt file has that can't be read
+if (!uofiles::read_housing_text("walls.txt", uofiles::HousingTileType::wall, tables[uofiles::HousingTileType::wall],
+                                issues, err))
+    log(err.message);
+for (const uofiles::HousingPiece& piece : tables[uofiles::HousingTileType::wall].pieces)
+    for (const uofiles::HousingSlot& slot : tables[uofiles::HousingTileType::wall].list(piece, uofiles::HousingList::window))
+        /* slot.slot (WindowS is 1), slot.id; piece.feature_mask */;
+```
+
 The objects are not copyable. Reads are `const` and can run from several threads: each is a positioned system read
 (`pread`, or `ReadFile` at an offset), unbuffered and without a lock. A `ReadScratch` must not be shared between
 threads, and a file must not be opened or closed while another thread reads it.
@@ -87,6 +101,8 @@ threads, and a file must not be opened or closed while another thread reads it.
 - Real-client checks are skipped unless an environment variable names a client directory:
   `UOFILES_CC_DIR` (a Classic Client, ideally 2024 or later, with `multi.idx`, `MultiCollection.uop` and the
   `mapNLegacyMUL.uop` files), `UOFILES_EC_DIR` (an Enhanced Client), `UOFILES_KR_DIR` (Kingdom Reborn).
+  Sphere's house design checks also read `UOFILES_HOUSING_DIRS`: more client directories with the txt tables,
+  separated by `;`.
   The codec checks read `UOFILES_CODEC_CC_DIR` (the 2026 Classic Client, whose `gumpartLegacyMUL.uop` uses
   zlib+BWT), `UOFILES_CODEC_EC_DIR` (the 2026 Enhanced Client: `Interface.uop`, `LocalizedStrings.uop`) and
   `UOFILES_CODEC_PLAIN_CC_DIR` (the 2024 Classic Client, whose gumps are stored plain). They take about 90 s in a
@@ -97,7 +113,8 @@ threads, and a file must not be opened or closed while another thread reads it.
   the digests of the real files the gated checks compare with. A few coded blocks are written by hand in
   `t_uop_codec.cpp`.
 
-Sphere's own tests (`tests/src/t_UOFiles.cpp`) compare the library with copies of the Sphere readers it replaces.
+Sphere's own tests (`tests/src/t_UOFiles.cpp`, `tests/src/t_HouseDesign.cpp`) compare the library with copies of
+the Sphere readers it replaces.
 
 ## References
 

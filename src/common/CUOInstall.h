@@ -12,14 +12,16 @@
 #include "../game/uo_files/CUOMapList.h"
 #include "../game/uo_files/CUOMobtypes.h"
 #include "sphere_library/CSFile.h"
-#include "CSVFile.h"
+#include <array>
 #include <memory>
+#include <string>
 
 class CUOMultiSource;
 struct CUOMapBlock;
 namespace uofiles
 {
 	class MapUopFile;
+	struct HousingTables;
 }
 
 
@@ -54,9 +56,6 @@ public:
 	CSFile	m_Stadifi[MAP_SUPPORTED_QTY];		// stadifiX.mul
 	CSFile	m_Stadifl[MAP_SUPPORTED_QTY];		// stadiflX.mul
     CUOTiledata m_tiledata;
-
-	CSVFile m_CsvFiles[8];		// doors.txt, stairs.txt (x2), roof.txt, misc.txt, teleprts.txt, floors.txt, walls.txt
-
     CUOMobTypes m_mobtypes;
 
 private:
@@ -91,6 +90,20 @@ public:
 	const CUOMultiSource& GetMultiSource() const noexcept;
 	// The map package of map file iMapFile, read by uofiles; nullptr when the map is a mapX.mul or is not open.
 	const uofiles::MapUopFile* GetMapUop(int iMapFile) const noexcept;
+
+	// The paths of the txt files of the house design tables (doors.txt...), by uofiles::HousingTileType - 1; an empty
+	//  path for a file not found.
+	using HouseDesignPaths = std::array<std::string, 7>;
+	// Reads the tables of the house design tool (for CItemMultiCustom): each from its txt file, looked for as the other
+	//  client files, else from housing.bin of MultiCollection.uop. Logs what it can't read.
+	void ReadHouseDesignTables(uofiles::HousingTables& tables);
+	// The same, from the given txt files and MultiCollection.uop (pMultiSource; nullptr for none):
+	//  - a table whose txt file is given is read from it only. When the file can't be read the error is logged and the
+	//    table is left empty; the cells and lines it can't read are logged, and the pieces with no FeatureMask;
+	//  - the tables with no txt file are read from housing.bin, their feature masks converted to the txt form
+	//    (uofiles::housing_text_feature_mask). The tables in neither form are logged and left empty.
+	static void ReadHouseDesignTables(uofiles::HousingTables& tables, const HouseDesignPaths& txtPaths,
+		const CUOMultiSource* pMultiSource);
 
 private:
 	bool OpenMultiCollection();

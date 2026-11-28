@@ -29,6 +29,7 @@ set(UOFILES_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/binary_file.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/detail/bytes.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/error.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/housing.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/map.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/multi.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/uofiles/uop_codec.h
@@ -38,6 +39,7 @@ set(UOFILES_HEADERS
 set(UOFILES_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/binary_file.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/error.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/housing.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/map_uop.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/multi_collection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/multi_files.cpp
@@ -50,6 +52,7 @@ set(UOFILES_TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/codec_vectors.h
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_files.h
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_binary_file.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_housing.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_map_uop.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_multi_collection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/t_multi_mul.cpp

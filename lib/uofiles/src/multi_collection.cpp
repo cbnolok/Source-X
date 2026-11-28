@@ -152,4 +152,20 @@ ReadStatus MultiCollectionFile::read_housing(std::vector<std::uint8_t>& out, Err
     return m_package.read(*entry, out, err) ? ReadStatus::found : ReadStatus::failed;
 }
 
+ReadStatus MultiCollectionFile::read_housing(HousingTables& out, Error& err) const
+{
+    for (HousingTable& table : out.tables)
+        table.clear();
+    std::vector<std::uint8_t> bytes;
+    const ReadStatus status = read_housing(bytes, err);
+    if (status != ReadStatus::found)
+        return status;
+    if (!decode_housing_bin(bytes, out, err))
+    {
+        err.message = "'" + m_package.path() + "', " + err.message;
+        return ReadStatus::failed;
+    }
+    return ReadStatus::found;
+}
+
 } // namespace uofiles
