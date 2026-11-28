@@ -24,7 +24,7 @@ namespace
         1'26'00'02,     // 1.26.0b: Blowfish, the table switched late (the test stays below the 21036 bytes of it).
         1'26'01'00,     // 1.26.1: Blowfish, the table switched at 21036 bytes, the first.
         1'26'04'02,     // 1.26.4b: the last that reads 0xBC of 2 bytes.
-        1'26'04'09,     // 1.26.4i: the first that reads it of 3; of the keys of 1.26.4, the last without 0xBD.
+        1'26'04'09,     // 1.26.4i: the first that reads it of 3.
         2'00'00'02,     // 2.0.0b: Blowfish, the last.
         2'00'00'03,     // 2.0.0c: Blowfish then Twofish, the first.
         2'00'03'02,     // 2.0.3b: Blowfish then Twofish, the last.
@@ -40,8 +40,9 @@ namespace
         1'25'36'00,     // Its own.
         1'25'37'00,     // The standard one, of the later clients.
     };
-    // The server doesn't send the version request to the clients of keys to 1.26.4 (CClientLog.cpp).
-    constexpr dword kdwLastWithoutVersion = 1'26'04'00;
+    // The version request (0xBD), known from 1.26.0: client_1.26.0.exe answers it (its packet dispatcher at 0x004b0f70
+    //  calls 0x00496230).
+    constexpr dword kdwFirstWithVersion = 1'26'00'00;
     // The order of the address in 0xA8: the clients read it reversed from 3.0.8s (CFakeClient.cpp). The login server
     //  knows the version of the client from its keys, without the letter: it writes it to the 3.0.8 clients in the
     //  order of 3.0.8a to 3.0.8q.
@@ -118,9 +119,8 @@ TEST_SUITE("Fixture encrypted login")
                 const dword dwKeys = (dwVersion / 100) * 100;
                 REQUIRE(client.ConnectLogin());
                 CHECK(client.GetAccount()->m_TagDefs.GetKeyNum("clientversion") == dwKeys);
-                // The version request (0xBD), to a client of keys after 1.26.4 that didn't report its version with the
-                //  seed.
-                const bool fRequested = (dwKeys > kdwLastWithoutVersion) && (dwVersion < kdwSeedWithVersion);
+                // The version request (0xBD), to a client that knows it and didn't report its version with the seed.
+                const bool fRequested = (dwKeys >= kdwFirstWithVersion) && (dwVersion < kdwSeedWithVersion);
                 CHECK(client.WasVersionRequested() == fRequested);
                 // The address of the server, as the client reads it (in the order of its version: the server knows
                 //  it from the keys). Not by the 3.0.8 clients from 3.0.8s: their keys are of 3.0.8.
@@ -133,8 +133,8 @@ TEST_SUITE("Fixture encrypted login")
 
                 // The game connection: the cipher of the version, found from the key of the relay.
                 REQUIRE(client.ConnectGame());
-                const dword dwKnown = (dwKeys > kdwLastWithoutVersion) ? dwVersion : dwKeys;
-                if (dwKeys > kdwLastWithoutVersion)
+                const dword dwKnown = (dwKeys >= kdwFirstWithVersion) ? dwVersion : dwKeys;
+                if (dwKeys >= kdwFirstWithVersion)
                     CHECK(client.GetNetState()->getReportedVersion() == dwVersion);
                 else
                     CHECK(client.GetNetState()->getCryptVersion() == dwKeys);
@@ -142,7 +142,7 @@ TEST_SUITE("Fixture encrypted login")
                 // The server decrypts the stream as it goes on: the steps.
                 CreateAndWalk(client, start, pt);
                 // The season of the world entry, to a client that reads it (the keys of 1.26.4 don't tell the patch:
-                //  not to a client of those keys that didn't report its version).
+                //  by the version it reported).
                 CHECK((client.CountSent(0xBC) != 0) == (dwKnown >= kdwSeasonSound));
                 CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
             }
@@ -219,10 +219,11 @@ TEST_SUITE("Fixture encrypted login")
         }
     }
 
-    TEST_CASE("The login of an unencrypted old client: the ClientVersion of the server is its version, not requested")
+    TEST_CASE("The login of an unencrypted old client: the ClientVersion of the server is its version, until it reports one")
     {
-        // The server can't ask its version (0xBD) to a client to 1.26.4: an unencrypted one is of the version of
-        //  ClientVersion (sphere.ini), on both connections.
+        // An unencrypted client is of the version of ClientVersion (sphere.ini), on both connections: the server can't
+        //  ask it to a 1.25 client (0xBD is after the end of its table, 0xB9), it asks it to a 1.26 one, which reports
+        //  it with the letter: ClientVersion is of the keys.
         CTestCryptKeysScope keys;
         CTestNoCryptScope nocrypt;
         CTestRunModeScope run;
@@ -234,21 +235,29 @@ TEST_SUITE("Fixture encrypted login")
         const dword uiObjs = CObjBase::sm_iCount;
 
         for (const auto& [dwVersion, pszVersion] : {std::pair<dword, const char*>{1'25'36'00, "1.25.36"},
-                                                   std::pair<dword, const char*>{1'26'04'00, "1.26.4"}})
+                                                   std::pair<dword, const char*>{1'26'04'02, "1.26.4"},
+                                                   std::pair<dword, const char*>{1'26'04'09, "1.26.4"}})
         {
             CAPTURE(dwVersion);
             {
                 CTestClientVersionScope version(pszVersion);
                 CFakeClient client(dwVersion, CFakeClient::Unconnected{});
+                const dword dwSet = (dwVersion / 100) * 100;
                 REQUIRE(client.ConnectLogin());
-                CHECK(client.GetAccount()->m_TagDefs.GetKeyNum("clientversion") == dwVersion);
+                CHECK(client.GetAccount()->m_TagDefs.GetKeyNum("clientversion") == dwSet);
                 CheckServerIP(client);
                 REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
                 REQUIRE(client.ConnectGame());
-                CHECK(client.GetNetState()->getCryptVersion() == dwVersion);
+                // The version it reported on the login server goes with the account, as for an encrypted client.
+                const bool fRequested = (dwVersion >= kdwFirstWithVersion);
+                CHECK(client.WasVersionRequested() == fRequested);
+                if (fRequested)
+                    CHECK(client.GetNetState()->getReportedVersion() == dwVersion);
+                else
+                    CHECK(client.GetNetState()->getCryptVersion() == dwSet);
                 CreateAndWalk(client, start, pt);
-                CHECK(!client.WasVersionRequested());
-                CHECK(client.CountSent(0xBC) == 0);     // Of 2 bytes for 1.26.4 (kdwSeasonSound), none for 1.25.
+                // The season, by the version the client reported: none for 1.25, of 2 bytes for 1.26.4b.
+                CHECK((client.CountSent(0xBC) != 0) == (dwVersion >= kdwSeasonSound));
                 CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
             }
             CHECK(CObjBase::sm_iCount == uiObjs);

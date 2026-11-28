@@ -19,7 +19,9 @@ namespace zlib {
 
 namespace
 {
-constexpr dword kLastClientWithoutVersionRequest = 1'26'04'00;
+// The first client that knows the version request (0xBD): client_1.26.0.exe answers it with its version (its packet
+//  dispatcher at 0x004b0f70 calls 0x00496230). The 1.25 clients don't know the packets after 0xB9.
+constexpr dword kFirstClientWithVersionRequest = 1'26'00'00;
 }
 
 /////////////////////////////////////////////////////////////////
@@ -945,8 +947,8 @@ bool CClient::xProcessClientSetup( CEvent * pEvent, uint uiLen )
                         pAcc->m_TagDefs.SetNum("clientversion", uiVersion);
 					if (GetNetState()->getReportedVersion())
                         pAcc->m_TagDefs.SetNum("reportedcliver", GetNetState()->getReportedVersion());
-                    else if (!uiVersion || uiVersion > kLastClientWithoutVersionRequest)
-                        new PacketClientVersionReq(this); // Old clients cannot parse 0xBD; unknown clients still need probing.
+                    else if (!uiVersion || uiVersion >= kFirstClientWithVersionRequest)
+                        new PacketClientVersionReq(this); // The 1.25 clients cannot parse 0xBD; unknown clients still need probing.
 				}
 				else
 				{
@@ -988,8 +990,8 @@ bool CClient::xProcessClientSetup( CEvent * pEvent, uint uiLen )
 					if ( tmSid != 0 && tmSid == pEvent->CharListReq.m_Account )
 					{
 						// request client version if the client has not reported it to server yet
-						if ( (tmVerReported == 0) && (tmVer > kLastClientWithoutVersionRequest) )
-                        {   // if we send this packet to clients < 1.26.04.00 we'll desynchronize the stream and break the login process
+						if ( (tmVerReported == 0) && (tmVer >= kFirstClientWithVersionRequest) )
+                        {   // if we send this packet to the 1.25 clients we'll desynchronize the stream and break the login process
 							new PacketClientVersionReq(this);
                         }
 
