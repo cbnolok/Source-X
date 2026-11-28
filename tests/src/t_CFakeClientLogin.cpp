@@ -250,6 +250,50 @@ TEST_SUITE("Fixture login")
         }
     }
 
+    TEST_CASE("The char creation, for each client version: a race the RESDISP of the account hasn't is human")
+    {
+        // The server refuses the race of an expansion the account hasn't (RESDISP), in each creation packet: 0x00, and
+        //  0xF8 from 7.0.16.0.
+        CTestNoCryptScope nocrypt;
+        CTestRunModeScope run;
+        const CPointMap pt = CTestEngine::Point(120, 140);
+        CTestStartLocScope start(kpcArea.data(), kpcInn.data(), pt);
+        DefinePlayerBodies();
+
+        struct Refused
+        {
+            CFakeClient::Race race;
+            dword dwMinVersion;             // The first client that offers it.
+            RESDISPLAY_VERSION resdisp;     // The last expansion without it.
+        };
+        constexpr Refused kRefused[] = {
+            {CFakeClient::Race::Elf, 5'00'00'01, RDS_SE},
+            {CFakeClient::Race::Gargoyle, 7'00'00'00, RDS_ML},
+        };
+        for (const dword dwVersion : kdwVersions)
+        {
+            for (const Refused& refused : kRefused)
+            {
+                if (dwVersion < refused.dwMinVersion)
+                    continue;
+                CAPTURE(dwVersion);
+                CAPTURE(int(refused.race));
+                CFakeClient client(dwVersion, CFakeClient::Unconnected{});
+                ConnectToGame(client, dwVersion);
+                client.GetAccount()->SetResDisp(refused.resdisp);
+
+                CFakeClient::CharCreation creation;
+                creation.race = refused.race;
+                creation.bStartLoc = byte(start.GetIndex());
+                CChar* pChar = client.CreateChar(creation);
+                REQUIRE(pChar != nullptr);
+                CHECK(pChar->GetID() == CREID_MAN);
+                CHECK(client.GetPlayer().wBody == word(CREID_MAN));
+                CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+            }
+        }
+    }
+
     TEST_CASE("The login by the packets: the char of the account is played again (0x5D)")
     {
         CTestNoCryptScope nocrypt;

@@ -147,22 +147,6 @@ bool PacketCreate::onReceive(CNetState* net)
 			rtRace = RACETYPE_ELF;
 	}
 
-	// validate race against resdisp
-    {
-        const CAccount *pAccount = net->getClient()->GetAccount();
-        const RESDISPLAY_VERSION resdisp = pAccount ? pAccount->GetResDisp() : RDS_T2A;
-        if (resdisp < RDS_ML) // prior to ML, only human
-        {
-            if (rtRace >= RACETYPE_ELF)
-                rtRace = RACETYPE_HUMAN;
-        }
-        else if (resdisp < RDS_SA) // prior to SA, only human and elf
-        {
-            if (rtRace >= RACETYPE_GARGOYLE)
-                rtRace = RACETYPE_HUMAN;
-        }
-    }
-
 	return doCreate(net, charname, isFemale, rtRace,
 		strength, dexterity, intelligence, prof,
 		skill1, skillval1, skill2, skillval2, skill3, skillval3, skill4, skillval4,
@@ -210,6 +194,20 @@ bool PacketCreate::doCreate(CNetState* net, lpctstr charname, bool fFemale, RACE
 		}
 	}
 
+	// validate race against resdisp (of every creation packet: 0x00, 0xF8, 0x8D)
+	{
+		const RESDISPLAY_VERSION resdisp = account->GetResDisp();
+		if (resdisp < RDS_ML) // prior to ML, only human
+		{
+			if (rtRace >= RACETYPE_ELF)
+				rtRace = RACETYPE_HUMAN;
+		}
+		else if (resdisp < RDS_SA) // prior to SA, only human and elf
+		{
+			if (rtRace >= RACETYPE_GARGOYLE)
+				rtRace = RACETYPE_HUMAN;
+		}
+	}
 
 	CChar* pChar = CChar::CreateBasic(CREID_MAN);
 	ASSERT(pChar != nullptr);
