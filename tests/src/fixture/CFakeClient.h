@@ -13,6 +13,7 @@
 class CAccount;
 class CChar;
 class CClient;
+class CTestClientCipher;
 struct CPointMap;
 
 // A game client without a socket, for the integration tests (with CTestEngine). It has an account, and once logged in a
@@ -26,7 +27,9 @@ struct CPointMap;
 //  - the packets (CFakeClient(version, Unconnected), then ConnectLogin, SelectServer, ConnectGame, CreateChar or
 //    PlayChar): it sends what a real client of its version sends, and reads what the server sends as that client reads
 //    it. As a real client, it connects to the login server, then to the game server (another connection: another
-//    network state). It doesn't encrypt: the server must accept the unencrypted clients (CTestNoCryptScope).
+//    network state). It encrypts what it sends after the seed as a client of its version (Unconnected{true}, with
+//    CTestClientCipher: the server needs the keys, CTestCryptKeysScope), or not (the server must accept the unencrypted
+//    clients, CTestNoCryptScope).
 // Either way it reads the packets the server sends as a client of its version: their lengths (TestClientPacketLength,
 //  from ClassicUO's table: a desynchronization otherwise), its player and the mobiles it sees (0x1B, 0x20, 0x21, 0x22,
 //  0x77, 0x78, 0x1D). What the client can't read is kept (GetDesyncs).
@@ -42,11 +45,12 @@ public:
     // Connected to the game server, with the version reported: it logs in by the shortcuts (LoginAccount, Login).
     explicit CFakeClient(dword dwReportedVersion = kdwDefaultVersion);
     // A client of that version (in the format of the server's versions: MINCLIVER_*), not connected: it logs in by the
-    //  packets. Its account has that name (a new one), or else one of the fixture.
+    //  packets, encrypted or not. Its account has that name (a new one), or else one of the fixture.
     struct Unconnected
     {
+        bool fEncrypted = false;
     };
-    CFakeClient(dword dwVersion, Unconnected, std::string_view svAccount = {});
+    CFakeClient(dword dwVersion, Unconnected unconnected, std::string_view svAccount = {});
     ~CFakeClient() override;
 
     CFakeClient(const CFakeClient&) = delete;
@@ -84,7 +88,7 @@ public:
 
     // A new connection to the login server: the seed (0xEF with the version, from 6.0.4.0 as ClassicUO; the 4 bytes
     //  before) and 0x80 (the account and kpcPassword), read together by the server. The client replies to the version
-    //  request (0xBD). True if the server sent the list of the servers (0xA8).
+    //  request (0xBD), if its version knows it (after 1.26.4). True if the server sent the list of the servers (0xA8).
     bool ConnectLogin(const char* pcPassword = kpcPassword);
     // 0xA0 for that entry of the list. True if the server sent the relay (0x8C): the client then leaves the login server.
     bool SelectServer(word wIndex = 1);
@@ -107,8 +111,8 @@ public:
         byte bStartLoc = 0;         // The index in the list of the start locations (0xA9).
         word wSkinHue = 0x03EA;
     };
-    // 0x00 (0xF8 from 7.0.16.0, as ClassicUO), then what the client sends on entering the world. The char, if it entered
-    //  the world (0x1B).
+    // 0x00 (0xF8 from 7.0.16.0, as ClassicUO; 100 bytes before 1.26), then what the client sends on entering the world.
+    //  The char, if it entered the world (0x1B).
     CChar* CreateChar(const CharCreation& creation);
     // 0x5D for that slot of the char list, then what the client sends on entering the world.
     CChar* PlayChar(uint uiSlot);
@@ -120,6 +124,7 @@ public:
     {
         word wIndex;
         std::string sName;
+        byte abIP[4];           // As the client of its version reads it: 127.0.0.1 is {127, 0, 0, 1}.
     };
     const std::vector<ServerEntry>& GetServerList() const noexcept
     {
@@ -211,9 +216,9 @@ public:
         NoReply
     };
     // A request to walk in that direction (0x02: a step if the player faces it, else a turn), with the walk sequence and
-    //  the fast walk key (0: the server sent none), after the time a real client waits since its last request (the time of
-    //  the world moves): ClassicUO's delays (80 ms after a turn; after a step 400 ms walking, 200 ms running, half that
-    //  mounted).
+    //  the fast walk key (0: the server sent none; none before 1.26), after the time a real client waits since its last
+    //  request (the time of the world moves): ClassicUO's delays (80 ms after a turn; after a step 400 ms walking, 200 ms
+    //  running, half that mounted).
     WalkResult Walk(DIR_TYPE dir, bool fRun = false);
     // The same request at once, faster than a real client.
     WalkResult WalkNow(DIR_TYPE dir, bool fRun = false);
@@ -276,6 +281,8 @@ private:
     void RemoveFarMobiles();
 
     dword _dwVersion;
+    bool _fEncrypted;
+    std::unique_ptr<CTestClientCipher> _pCipher;    // Of the connection open, if it encrypts.
     std::unique_ptr<CNetState> _pState;         // The game connection.
     std::unique_ptr<CNetState> _pLoginState;    // The login connection, in the login.
     CAccount* _pAccount;

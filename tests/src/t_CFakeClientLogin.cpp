@@ -94,7 +94,18 @@ TEST_SUITE("Fixture login")
         CHECK(TestClientPacketLength(6'00'01'08, 0x25) == 21);
         CHECK(TestClientPacketLength(7'00'08'99, 0xF3) == 24);  // An object: then the High Seas fields.
         CHECK(TestClientPacketLength(7'00'09'00, 0xF3) == 26);
-        for (const dword dwVersion : {dword(2'00'00'00), CFakeClient::kdwDefaultVersion})
+        // The 1.25 clients, by their own table (client_1.25.36.exe at 0x004CDB74): it ends at 0xB9.
+        CHECK(TestClientPacketLength(1'25'36'00, 0x00) == 100);    // The char creation: no shirt and pants hues.
+        CHECK(TestClientPacketLength(1'26'00'00, 0x00) == 104);
+        CHECK(TestClientPacketLength(1'25'36'00, 0x02) == 3);      // The walk request: no fast walk key.
+        CHECK(TestClientPacketLength(1'26'00'00, 0x02) == 7);
+        CHECK(TestClientPacketLength(1'25'36'00, 0xB9) == 3);
+        CHECK(TestClientPacketLength(1'25'36'00, 0xBF) == 0);
+        CHECK(TestClientPacketLength(1'26'00'00, 0xBF) == -1);
+        // The version request, unknown to the clients to 1.26.4.
+        CHECK(TestClientPacketLength(1'26'04'00, 0xBD) == 0);
+        CHECK(TestClientPacketLength(2'00'00'00, 0xBD) == -1);
+        for (const dword dwVersion : {dword(1'25'36'00), dword(2'00'00'00), CFakeClient::kdwDefaultVersion})
         {
             CAPTURE(dwVersion);
             CHECK(TestClientPacketLength(dwVersion, 0x1B) == 37);

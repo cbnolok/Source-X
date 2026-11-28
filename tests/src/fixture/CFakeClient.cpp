@@ -1,4 +1,5 @@
 #include "CFakeClient.h"
+#include "CTestClientCrypt.h"
 #include "CTestEngine.h"
 #include "CTestPacket.h"
 #include "CTestPacketLengths.h"
@@ -55,6 +56,16 @@ struct CNetTestAccess
     {
         return CNetworkInput::processGamePackets(pState, pData, GetPackets());
     }
+    // As CNetworkInput::processGameClientData: the cipher of the client (CCrypto, set up by the first message) decrypts
+    //  the data, then the packets.
+    static uint ProcessEncrypted(CNetState* pState, const std::vector<byte>& vData)
+    {
+        std::vector<byte> vPlain(vData.size());
+        if (!pState->getClient()->m_Crypt.Decrypt(vPlain.data(), vData.data(), uint(vPlain.size()), uint(vData.size())))
+            throw std::runtime_error("CFakeClient::Receive: the server didn't decrypt the data");
+        Packet packet(vPlain.data(), uint(vPlain.size()));
+        return ProcessGamePackets(pState, &packet);
+    }
     static int GetPacketExceptions(const CNetState* pState)
     {
         return pState->m_packetExceptions;
@@ -92,6 +103,16 @@ namespace
     constexpr byte kbViewRange = 18;                // 0xC8: the view of the classic client (ClassicUO sends its setting).
 
     // The versions where a real client changes what it sends (ClassicUO's ClientVersion.cs), in the format of the server.
+    // The 1.25 clients: 0x02 of 3 bytes (no fast walk key), 0x00 of 100 (no shirt and pants hues), by their table of the
+    //  packet lengths (client_1.25.36.exe at 0x004CDB74, and 0x0047428D, where it writes 0x00); no 1.26 client checked.
+    constexpr dword kdwFastWalkKey = 1'26'00'00;
+    // The clients to 1.26.4 don't know 0xBD (CTestPacketLengths.h): they neither answer nor send it.
+    constexpr dword kdwLastWithoutVersion = 1'26'04'00;
+    // The address of 0xA8 is read reversed from 4.0.0: the 4.0.6 client (gold_client.exe) at 0x00427510 takes it by
+    //  ntohl (0x0042fbf0) and ntohl again to ping it (0x00505dc0); in the order of the packet before (no older client
+    //  checked: the protocol docs give no order, ClassicUO reads it reversed for any version).
+    constexpr dword kdwReversedServerIP = 4'00'00'00;
+    constexpr dword kdwCharListFlags = 2'00'00'00;
     constexpr dword kdwSeedPacket = 6'00'04'00;         // 0xEF instead of the 4 bytes of the seed (POL's docs: 6.0.5.0).
     constexpr dword kdwFourNumbers = 5'00'06'05;        // The version string has 4 numbers, not a letter for the patch.
     constexpr dword kdwRaceByte = 4'00'11'04;           // 4.0.11d: the race in the race/sex byte of 0x00.
@@ -134,8 +155,8 @@ CFakeClient::CFakeClient(dword dwReportedVersion) : CFakeClient(dwReportedVersio
     _pState->m_reportedVersionNumber = dwReportedVersion;
 }
 
-CFakeClient::CFakeClient(dword dwVersion, Unconnected, std::string_view svAccount) :
-    _dwVersion(dwVersion), _pAccount(nullptr), _relay{}, _fRelayed(false), _fVersionRequested(false),
+CFakeClient::CFakeClient(dword dwVersion, Unconnected unconnected, std::string_view svAccount) :
+    _dwVersion(dwVersion), _fEncrypted(unconnected.fEncrypted), _pAccount(nullptr), _relay{}, _fRelayed(false), _fVersionRequested(false),
     _bLoginError(0xFF), _dwFeatures(0), _aSteps{}, _uiSteps(0), _bViewRange(kbViewRange), _bWalkSeq(0), _iWalkDelay(0)
 {
     CTestEngine::Init();
@@ -282,12 +303,18 @@ bool CFakeClient::ConnectLogin(const char* pcPassword)
     {
         vData = {byte(kdwLoginSeed >> 24), byte(kdwLoginSeed >> 16), byte(kdwLoginSeed >> 8), byte(kdwLoginSeed)};
     }
-    const std::vector<byte> vLogin = CTestPacket(0x80).String(_pAccount->GetName(), 30).String(pcPassword, 30).Byte(0xFF).Get();
+    std::vector<byte> vLogin = CTestPacket(0x80).String(_pAccount->GetName(), 30).String(pcPassword, 30).Byte(0xFF).Get();
+    if (_fEncrypted)
+    {
+        // The login cipher, from the seed: on what follows it.
+        _pCipher = std::make_unique<CTestClientCipher>(_dwVersion, kdwLoginSeed, false);
+        _pCipher->Encrypt(vLogin.data(), vLogin.size());
+    }
     vData.insert(vData.end(), vLogin.begin(), vLogin.end());
     ReceiveRaw(vData);
 
     // The client answers the version request (0xBD) with its version, a null-terminated string.
-    if (SentSince(uiFirst, 0xBD) && !_pLoginState->isClosing())
+    if ((_dwVersion > kdwLastWithoutVersion) && SentSince(uiFirst, 0xBD) && !_pLoginState->isClosing())
         Receive(CTestPacket::Variable(0xBD).StringNull(GetVersionString(_dwVersion)).Get());
 
     return SentSince(uiFirst, 0xA8) && (_bLoginError == 0xFF) && !_pLoginState->isClosing();
@@ -304,6 +331,7 @@ bool CFakeClient::SelectServer(word wIndex)
 
     // The client closes the login connection, before it connects to the game server.
     CloseConnection(_pLoginState);
+    _pCipher.reset();
     return true;
 }
 
@@ -320,14 +348,20 @@ bool CFakeClient::ConnectGame()
     const size_t uiFirst = _vSent.size();
     const dword dwKey = _relay.dwKey;
     std::vector<byte> vData{byte(dwKey >> 24), byte(dwKey >> 16), byte(dwKey >> 8), byte(dwKey)};
-    const std::vector<byte> vLogin = CTestPacket(0x91)
+    std::vector<byte> vLogin = CTestPacket(0x91)
         .Dword(dwKey)
         .String(_pAccount->GetName(), 30)
         .String(kpcPassword, 30)
         .Get();
+    if (_fEncrypted)
+    {
+        // The game cipher of the version, from the key.
+        _pCipher = std::make_unique<CTestClientCipher>(_dwVersion, dwKey, true);
+        _pCipher->Encrypt(vLogin.data(), vLogin.size());
+    }
     vData.insert(vData.end(), vLogin.begin(), vLogin.end());
     ReceiveRaw(vData);
-    if (SentSince(uiFirst, 0xBD) && !_pState->isClosing())
+    if ((_dwVersion > kdwLastWithoutVersion) && SentSince(uiFirst, 0xBD) && !_pState->isClosing())
         Receive(CTestPacket::Variable(0xBD).StringNull(GetVersionString(_dwVersion)).Get());
 
     return SentSince(uiFirst, 0xA9) && (_bLoginError == 0xFF) && !_pState->isClosing();
@@ -371,8 +405,9 @@ CChar* CFakeClient::CreateChar(const CharCreation& creation)
         .Word(0).Word(0)        // No beard.
         .Word(creation.bStartLoc)   // The city: the shard byte (0), then the index.
         .Word(0).Word(0)        // The slot.
-        .Dword(kdwClientIP)
-        .Word(0).Word(0);       // The shirt and pants hues.
+        .Dword(kdwClientIP);
+    if (_dwVersion >= kdwFastWalkKey)
+        packet.Word(0).Word(0);     // The shirt and pants hues.
 
     const size_t uiFirst = _vSent.size();
     Receive(packet.Get());
@@ -409,7 +444,8 @@ CChar* CFakeClient::EnterWorld(size_t uiFirst)
         Receive(CTestPacket::Variable(0xBF).Word(0x05).Dword(800).Dword(600).Get());   // The game window size.
         Receive(CTestPacket::Variable(0xBF).Word(0x0B).String("ENU", 3).Byte(0).Get()); // The language.
     }
-    Receive(CTestPacket::Variable(0xBD).StringNull(GetVersionString(_dwVersion)).Get());
+    if (_dwVersion > kdwLastWithoutVersion)
+        Receive(CTestPacket::Variable(0xBD).StringNull(GetVersionString(_dwVersion)).Get());
     Receive(CTestPacket(0x09).Dword(dwSelf).Get());                                 // A click on the player.
     // (ClassicUO opens the chat too, 0xB5: not a part of the login.)
     Receive(CTestPacket(0x34).Dword(0xEDEDEDED).Byte(0x05).Dword(dwSelf).Get());    // Its skills.
@@ -430,6 +466,7 @@ void CFakeClient::Disconnect()
 {
     CloseConnection(_pLoginState);
     CloseConnection(_pState);
+    _pCipher.reset();
     _player = Mobile{};
     _vMobiles.clear();
     _uiSteps = 0;
@@ -497,7 +534,11 @@ CFakeClient::WalkResult CFakeClient::Request(DIR_TYPE dir, bool fRun)
     _bWalkSeq = (_bWalkSeq == 0xFF) ? byte(1) : byte(_bWalkSeq + 1);    // 0 only for the first, after a reset.
 
     const size_t uiFirst = _vSent.size();
-    Receive(CTestPacket(0x02).Byte(byte(bDir | (fRun ? 0x80 : 0))).Byte(step.bSeq).Dword(0).Get());
+    CTestPacket packet(0x02);
+    packet.Byte(byte(bDir | (fRun ? 0x80 : 0))).Byte(step.bSeq);
+    if (_dwVersion >= kdwFastWalkKey)
+        packet.Dword(0);
+    Receive(packet.Get());
 
     for (size_t i = uiFirst; i < _vSent.size(); ++i)
     {
@@ -524,9 +565,19 @@ void CFakeClient::Receive(const std::vector<byte>& vData)
     if (vData.empty() || (CNetTestAccess::GetPackets().getHandler(vData[0]) == nullptr))
         throw std::invalid_argument("CFakeClient::Receive: no handler for packet " + (vData.empty() ? std::string("(none)") : std::to_string(vData[0])));
 
-    Packet packet(vData.data(), uint(vData.size()));
     const int iExceptions = CNetTestAccess::GetPacketExceptions(pState);
-    const uint uiRemaining = CNetTestAccess::ProcessGamePackets(pState, &packet);
+    uint uiRemaining;
+    if (_pCipher)
+    {
+        std::vector<byte> vEncrypted(vData);
+        _pCipher->Encrypt(vEncrypted.data(), vEncrypted.size());
+        uiRemaining = CNetTestAccess::ProcessEncrypted(pState, vEncrypted);
+    }
+    else
+    {
+        Packet packet(vData.data(), uint(vData.size()));
+        uiRemaining = CNetTestAccess::ProcessGamePackets(pState, &packet);
+    }
     if (CNetTestAccess::GetPacketExceptions(pState) != iExceptions)
         throw std::runtime_error("CFakeClient::Receive: a packet handler threw an exception (logged)");
     if ((uiRemaining > 0) && !pState->isClosing())
@@ -759,7 +810,10 @@ void CFakeClient::Read(const std::vector<byte>& vPacket)
                     ServerEntry entry;
                     entry.wIndex = reader.Word();
                     entry.sName = reader.String(32);
-                    reader.Skip(1 + 1 + 4);     // Full, time zone, address.
+                    reader.Skip(1 + 1);     // Full, time zone.
+                    const bool fReversed = (_dwVersion >= kdwReversedServerIP);
+                    for (size_t uiByte = 0; uiByte < 4; ++uiByte)
+                        entry.abIP[fReversed ? (3 - uiByte) : uiByte] = reader.Byte();
                     _vServers.push_back(entry);
                 }
                 fCheckEnd = true;
@@ -803,7 +857,10 @@ void CFakeClient::Read(const std::vector<byte>& vPacket)
                     }
                     _charList.vStarts.push_back(start);
                 }
-                _charList.dwFlags = reader.Dword();
+                // The flags, read by ClassicUO for any version; the clients before 2.0.0 read them if the packet has
+                //  them (no such client checked: the docs of the protocol, from 2003, give no version).
+                if ((_dwVersion >= kdwCharListFlags) || (reader.GetRemaining() > 0))
+                    _charList.dwFlags = reader.Dword();
                 fCheckEnd = true;
                 break;
             }

@@ -8,6 +8,7 @@ set(SPHERE_TESTS_SOURCES
     tests/src/t_CItemBase.cpp
     tests/src/t_CResourceRef.cpp
     tests/src/t_CFakeClient.cpp
+    tests/src/t_CFakeClientEncrypted.cpp
     tests/src/t_CFakeClientLogin.cpp
     tests/src/t_CFakeClientWalk.cpp
     tests/src/t_CTestClientCrypt.cpp

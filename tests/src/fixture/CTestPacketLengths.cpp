@@ -22,6 +22,11 @@ namespace
         -1, 0x9, 0x19, 0x1A, -1, 0x15, -1, -1, 0x6A, -1, -1, -1, -1, -1, -1, // F0
     };
 
+    // The table of the 1.25 clients (CTestPacketLengths.h).
+    constexpr dword kdwFirst126 = 1'26'00'00;
+    constexpr byte kbLast125 = 0xB9;
+    constexpr dword kdwLastWithoutVersion = 1'26'04'00;
+
     // ClassicUO's versions (ClientVersion.cs), in the format of the server.
     constexpr dword kdwCV_500A = 5'00'00'01;     // 5.0.0a
     constexpr dword kdwCV_5090 = 5'00'09'00;
@@ -37,6 +42,22 @@ namespace
 
 int TestClientPacketLength(dword dwVersion, byte bId) noexcept
 {
+    if (dwVersion < kdwFirst126)
+    {
+        switch (bId)
+        {
+            case 0x00: return 100;
+            case 0x02: return 3;
+            case 0x93: return 98;
+            default:
+                if (bId > kbLast125)
+                    return 0;
+                break;
+        }
+    }
+    if ((bId == 0xBD) && (dwVersion <= kdwLastWithoutVersion))
+        return 0;
+
     // The changes by version, in ClassicUO's order (PacketsTable's constructor): a later one wins.
     int iLength = (bId < 0xFF) ? kiBaseLengths[bId] : 0;
     auto At = [dwVersion](dword dwMin) noexcept {

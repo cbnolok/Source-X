@@ -24,6 +24,8 @@ function(setup_tests)
     foreach(tgt ${TARGETS})
         target_link_libraries(${tgt} PRIVATE doctest::doctest)
         target_compile_definitions(${tgt} PRIVATE UNIT_TESTING)
+        # The files of the repository some tests read (the shipped key table: src/sphereCrypt.ini).
+        target_compile_definitions(${tgt} PRIVATE "SPHERE_TESTS_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
         # Doctest for some reason uses NaN, which is disabled by -ffast-math
         if("${CXX_COMPILER_ID}" STREQUAL "MSVC")
             target_compile_options(${tgt} PRIVATE /fp:precise)

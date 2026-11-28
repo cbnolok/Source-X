@@ -3,7 +3,9 @@
 
 #include "../../../src/common/CPointBase.h"
 #include "../../../src/common/CRect.h"
+#include "../../../src/common/crypto/CCrypto.h"
 #include <memory>
+#include <vector>
 
 class CRegionWorld;
 class CStartLoc;
@@ -16,6 +18,20 @@ struct CTestNoCryptScope
     const bool fPrev;
     CTestNoCryptScope();
     ~CTestNoCryptScope();
+};
+
+// The keys of the encrypted clients (CCryptoKeysHolder) are those of the shipped table, src/sphereCrypt.ini: the
+//  tests don't load the ini files, the server knows only the unencrypted clients otherwise. Read as the server reads its
+//  [SPHERECRYPT] section (CCryptoKeysHolder::LoadKeyTable), the encryption types by the values of [DEFNAME ENC_TYPE].
+class CTestCryptKeysScope
+{
+    std::vector<CCryptoClientKey> _vPrev;
+
+public:
+    CTestCryptKeysScope();
+    ~CTestCryptKeysScope();
+    CTestCryptKeysScope(const CTestCryptKeysScope&) = delete;
+    CTestCryptKeysScope& operator=(const CTestCryptKeysScope&) = delete;
 };
 
 // These experimental flags (EF_*) are set.
