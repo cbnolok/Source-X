@@ -4,11 +4,13 @@
 
 #include <doctest/doctest.h>
 #include "fixture/CFakeClient.h"
+#include "fixture/CTestClientCrypt.h"
 #include "fixture/CTestEngine.h"
 #include "fixture/CTestScopes.h"
 #include "CWorldTestAccess.h"
 #include "../../src/game/chars/CChar.h"
 #include "../../src/game/clients/CAccount.h"
+#include "../../src/common/crypto/CCrypto.h"
 #include "../../src/game/clients/CClient.h"
 #include "../../src/network/send.h"
 #include <ostream>
@@ -136,6 +138,42 @@ TEST_SUITE("Fixture encrypted login")
             REQUIRE(client.GetCharList().vStarts.size() > start.GetIndex());
             CHECK(client.GetCharList().vStarts[start.GetIndex()].sName == "fixture inn");
             CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+        }
+    }
+
+    TEST_CASE("The shipped key table: the keys of each classic client are the ones of its version")
+    {
+        // The formula of the keys (CTestClientKeys: POL, ClassicUO) gives the keys of each row by the version it is
+        //  for: a row with the keys of another version detects that one under its version.
+        CTestCryptKeysScope keys;
+        size_t uiChecked = 0;
+        for (const CCryptoClientKey& key : CCryptoKeysHolder::get()->client_keys)
+        {
+            // The versions in the format of 2 digits for the minor and the revision (the ones of 3 digits, from
+            //  7.0.100, are 7'001'00'00 and on); the row of 1.23.0, for the first 1.23 and 1.25 clients, has fixed
+            //  keys; the enhanced clients (from 67'00'00'00) have their own formula; the row without encryption.
+            if ((key.m_client <= 1'23'00'00) || (key.m_client >= 10'00'00'00) || (key.m_EncType == ENC_NONE))
+                continue;
+            CAPTURE(key.m_client);
+            const CTestClientKeys expected = GetTestClientKeys(key.m_client);
+            CHECK(key.m_key_1 == expected.dwKey1);
+            CHECK(key.m_key_2 == expected.dwKey2);
+            ++uiChecked;
+        }
+        CHECK(uiChecked > 150);
+    }
+
+    TEST_CASE("The login of an encrypted 7.0.74 client: its version from its keys, not the one of the next row")
+    {
+        // The table had the keys of 7.0.74 in a second row of 7.0.75: a 7.0.74 client was taken for a 7.0.75 one.
+        CTestCryptKeysScope keys;
+        CTestRunModeScope run;
+        for (const dword dwVersion : {dword(7'00'74'00), dword(7'00'75'00)})
+        {
+            CAPTURE(dwVersion);
+            CFakeClient client(dwVersion, CFakeClient::Unconnected{true});
+            REQUIRE(client.ConnectLogin());
+            CHECK(client.GetAccount()->m_TagDefs.GetKeyNum("clientversion") == dwVersion);
         }
     }
 
