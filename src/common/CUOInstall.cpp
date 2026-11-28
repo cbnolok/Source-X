@@ -585,8 +585,9 @@ CVerDataMul::~CVerDataMul()
 
 int CVerDataMul::QCompare(size_t left, dword dwRefIndex) const
 {
-	dword dwIndex2 = GetEntry(left)->GetIndex();
-	return(dwIndex2 - dwRefIndex);
+	// Compared, not subtracted: the difference of two indices may not fit an int (hues.mul's and map0.mul's).
+	const dword dwIndex2 = GetEntry(left)->GetIndex();
+	return (dwIndex2 < dwRefIndex) ? -1 : ((dwIndex2 > dwRefIndex) ? 1 : 0);
 }
 
 void CVerDataMul::QSort(size_t left, size_t right)
@@ -760,14 +761,13 @@ bool CVerDataMul::FindVerDataBlock(VERFILE_TYPE type, dword id, CUOIndexRec & In
 	while (iLow <= iHigh)
 	{
 		int i = (iHigh + iLow) / 2;
-		dword dwIndex2 = pArray[i].GetIndex();
-		int iCompare = dwIndex - dwIndex2;
-		if (iCompare == 0)
+		const dword dwIndex2 = pArray[i].GetIndex();
+		if (dwIndex == dwIndex2)
 		{
 			Index.CopyIndex(&(pArray[i]));
 			return true;
 		}
-		if (iCompare > 0)
+		if (dwIndex > dwIndex2)	// compared, not subtracted, as in QCompare
 		{
 			iLow = i + 1;
 		}

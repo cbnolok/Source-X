@@ -132,3 +132,45 @@ TEST_CASE("CVerDataMul::FindVerDataBlock: the verdata.mul file ids of Sphere's f
     CHECK(index.GetFileOffset() == 0x600);
     CHECK_FALSE(verdata.FindVerDataBlock(VERFILE_STAIDX, 6, index));
 }
+
+TEST_CASE("CVerDataMul: the patches of hues.mul and of map0.mul sorted and found together")
+{
+    // The sort index of a patch is (file id + 1) << 26 | block: from 0x84000000 for hues.mul (32), from 0x04000000
+    //  for map0.mul (0). The difference of hues block 10 and map block 6 is 0x80000004, past an int. In this order,
+    //  an int comparison left the tiledata patch where the lookup doesn't reach it.
+    VerDataFile file({
+        {30, 7, 0x100, 836, 0, 0},          // tiledata block 7
+        {0, 6, 0x200, 196, 0, 0},           // map0 block 6
+        {32, 10, 0x300, 4, 0, 0},           // hues block 10
+        {32, 11, 0x400, 4, 0, 0},           // hues block 11
+    });
+    CSFile csfile;
+    REQUIRE(csfile.Open(file.path().c_str(), OF_READ | OF_SHARE_DENY_WRITE));
+    CVerDataMul verdata;
+    REQUIRE_NOTHROW(verdata.Load(csfile));      // Debug builds check the order, and throw
+    REQUIRE(verdata.GetCount() == 4);
+    for (size_t i = 0; i + 1 < verdata.GetCount(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(verdata.GetEntry(i)->GetIndex() < verdata.GetEntry(i + 1)->GetIndex());
+    }
+
+    struct Lookup
+    {
+        VERFILE_TYPE type;
+        dword block;
+        dword position;
+    };
+    const Lookup lookups[] = {
+        {VERFILE_TILEDATA, 7, 0x100}, {VERFILE_MAP, 6, 0x200}, {VERFILE_HUES, 10, 0x300}, {VERFILE_HUES, 11, 0x400},
+    };
+    for (const Lookup& lookup : lookups)
+    {
+        const int iType = lookup.type;
+        CAPTURE(iType);
+        CAPTURE(lookup.block);
+        CUOIndexRec index{};
+        REQUIRE(verdata.FindVerDataBlock(lookup.type, lookup.block, index));
+        CHECK(index.GetFileOffset() == lookup.position);
+    }
+}
