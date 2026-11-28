@@ -25,7 +25,8 @@ include/uofiles/
   binary_file.h    BinaryFile: read-only, 64-bit offsets, positioned reads behind a mutex
   detail/bytes.h   little-endian field loads from a byte pointer (the callers check the bounds first)
   uop_hash.h       uop_hash(): lookup3 hashlittle2, as the clients
-  uop_package.h    UopPackage, UopEntry, UopCompression
+  uop_codec.h      decode_uop_payload(), UopCompression: none, zlib, Mythic, zlib+BWT
+  uop_package.h    UopPackage, UopEntry, UopReadBuffers
   multi.h          MulMultiFile, MultiCollectionFile, MultiFiles, MultiComponent, ReadScratch
   map.h            MapUopFile, MapUopChunk, map_uop_chunk_name/hash
 src/               one .cpp per reader
@@ -44,6 +45,33 @@ site.
 memory per entry and is not faster at these sizes (113 to 900 entries). Two entries with the same hash fail the
 open: a lookup by name could not tell them apart.
 
+**Every UOP codec, as uocf reads them, with two more checks.** The entry's compression field is 0 (stored), 1 (zlib),
+2 (Mythic) or 3 (zlib+BWT); `decode_uop_payload` reads all four the way uocf does (`compression.rs`, `codec.rs`),
+including uocf's fallbacks: a Mythic payload inside a zlib stream or not, a zlib+BWT stage without its zlib layer.
+uocf trusts the lengths; the library also checks that a nonzero zlib+BWT stage header (length ^ 0x8E2C9A3D) and
+the entry's size field agree with the decoded length, so that a corrupt entry fails instead of giving a short or
+long payload. The size field may be the decoded length (uocf's writer) or the stage length (the clients'). Every
+reader that takes payloads from a package (the multis, `housing.bin`) goes through `UopPackage::read`, so each
+takes any codec. The alternative, reading only the codecs found in the files Sphere reads today (zlib, and
+none for the maps), was set aside: the 2026 clients moved three packages to zlib+BWT, and the next ones may follow.
+
+What the client files use (every package of the 7.0.20, 7.0.50, 2024 and 2026 Classic Clients, the 2024 and 2026
+Enhanced Clients and Kingdom Reborn):
+
+| Codec | Files |
+|---|---|
+| none | the map packages, `artLegacyMUL.uop`, the 2024 `gumpartLegacyMUL.uop`, a few Kingdom Reborn and Enhanced Client entries |
+| zlib | everything else: `MultiCollection.uop` (with `housing.bin`), `tileart.uop`, the animations, the older `Interface.uop` and `LocalizedStrings.uop` |
+| Mythic | no file |
+| zlib+BWT | the 2026 Classic Client's `gumpartLegacyMUL.uop` (all 5556 entries), the 2026 Enhanced Client's `Interface.uop` (5580 of 7620) and `LocalizedStrings.uop` (all 8) |
+
+uocf's notes say that no client package uses Mythic or zlib+BWT: that was true until the 2026 clients. Their zlib+BWT
+entries differ from uocf's writer in three ways, all handled: the size field is the length of the inflated stage
+(16396 bytes more than the payload), the stage header is the payload length ^ 0x8E2C9A3D (uocf writes 0), and the
+15368 bytes between the coded bytes and the stage's last byte decode to zeros. The library decodes the three files
+to the same bytes as uocf (the gated checks compare digests), and 4443 of the 4456 gumps that the 2024 client stores
+plain under the same names are identical once decoded (the other 13 changed between the two clients).
+
 **Indexes read whole, records on demand.** `multi.idx` takes 8 bytes per id in memory (68 KB for the 8480 ids of the
 2024 client), and the UOP tables 40 bytes per entry. Opening `multi.idx`/`multi.mul` takes 0.15 ms instead of
 0.07 ms, but each multi then needs one read instead of two seeks and two reads. The alternative, a positioned
@@ -56,7 +84,8 @@ field-by-field conversion in Sphere. That would cost a copy per component, for n
 which ships both files, every multi.mul record holds `flags = not_drawn ? 0 : 1` and `flags2` of the matching
 MultiCollection part.
 
-**Reusable buffers.** `ReadScratch` holds the compressed and the decoded bytes of a read. Sphere's adapter keeps one
+**Reusable buffers.** `ReadScratch` holds the stored, the intermediate (zlib+BWT stage) and the decoded bytes of
+a read. Sphere's adapter keeps one
 per thread (`thread_local`), so a multi load allocates only the components array that `CUOMulti` owns. Buffers kept
 in the reader objects were set aside because they would make the `const` reads unsafe from several threads.
 

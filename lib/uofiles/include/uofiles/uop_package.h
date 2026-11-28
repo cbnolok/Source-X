@@ -20,6 +20,7 @@
 
 #include "binary_file.h"
 #include "error.h"
+#include "uop_codec.h"
 #include <cstdint>
 #include <span>
 #include <string>
@@ -29,13 +30,11 @@
 namespace uofiles
 {
 
-/// How an entry payload is stored.
-enum class UopCompression : std::uint16_t
+/// Buffers UopPackage::read() reuses across reads, to avoid allocating per payload. Not shared between threads.
+struct UopReadBuffers
 {
-    none = 0,
-    zlib = 1,
-    mythic = 2,     ///< Mythic's own codec (not read by this library).
-    zlib_bwt = 3    ///< zlib over a Burrows-Wheeler transform (not read by this library).
+    std::vector<std::uint8_t> stored;   ///< The payload as stored.
+    std::vector<std::uint8_t> stage;    ///< The intermediate bytes of the Mythic and zlib+BWT codecs.
 };
 
 /// One used slot of the entry table.
@@ -45,7 +44,7 @@ struct UopEntry
     std::uint64_t header_offset = 0;    ///< File offset of the data block header.
     std::uint32_t header_size = 0;      ///< Size of that header; the payload follows it.
     std::uint32_t stored_size = 0;      ///< Payload bytes in the file.
-    std::uint32_t size = 0;             ///< Payload bytes once decompressed.
+    std::uint32_t size = 0;             ///< Payload bytes once decompressed (see decode_uop_payload for zlib+BWT).
     std::uint32_t data_hash = 0;        ///< The table's hash of the data block (not checked).
     std::uint32_t slot = 0;             ///< Position in the entry table, counting the empty slots.
     std::uint16_t compression = 0;      ///< A UopCompression value, kept raw.
@@ -82,10 +81,10 @@ public:
     /// Reads out.size() bytes of the stored payload, from offset (counted from the start of the payload). Fails when
     ///  they run past the stored size.
     bool read_stored_at(const UopEntry& entry, std::uint64_t offset, std::span<std::uint8_t> out, Error& err) const;
-    /// Reads the payload and decompresses it. A zlib payload must inflate to exactly entry.size bytes.
-    ///  scratch, when given, holds the compressed bytes (reuse it to avoid an allocation per read).
+    /// Reads the payload and decodes it, with any of the four codecs (decode_uop_payload says the decoded length of
+    ///  each). buffers, when given, are reused for the intermediate bytes.
     bool read(const UopEntry& entry, std::vector<std::uint8_t>& out, Error& err,
-              std::vector<std::uint8_t>* scratch = nullptr) const;
+              UopReadBuffers* buffers = nullptr) const;
 
 private:
     bool read_table(std::uint64_t first_block, Error& err);

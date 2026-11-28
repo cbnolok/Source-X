@@ -50,7 +50,7 @@ static_assert(std::is_trivially_copyable_v<MultiComponent> && std::is_standard_l
 /// Buffers reused across reads, to avoid allocating per multi. Not shared between threads.
 struct ReadScratch
 {
-    std::vector<std::uint8_t> stored;    ///< Bytes as stored (compressed UOP payloads).
+    UopReadBuffers uop;                  ///< The UOP payloads as stored, and their intermediate bytes.
     std::vector<std::uint8_t> payload;   ///< Bytes to decode.
 };
 

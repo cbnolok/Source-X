@@ -130,7 +130,7 @@ ReadStatus MultiCollectionFile::read(std::uint32_t id, std::vector<MultiComponen
 
     ReadScratch local;
     ReadScratch& buffers = (scratch != nullptr) ? *scratch : local;
-    if (!m_package.read(*entry, buffers.payload, err, &buffers.stored))
+    if (!m_package.read(*entry, buffers.payload, err, &buffers.uop))
     {
         err.message = "multi " + std::to_string(id) + ": " + err.message;
         return ReadStatus::failed;

@@ -1,0 +1,17 @@
+# Makes the test data of the uofiles UOP codecs with uocf (UODynamapper lib/uocf), the reference implementation of
+# the codecs: tests/codec_vectors.h and the real-file digests of tests/t_uop_codec.cpp. Not part of any build.
+#
+# Replace UODYNAMAPPER in the uocf path below with a checkout of UODynamapper, then, from this directory:
+#   cargo run --release -- vectors > ../../codec_vectors.h
+#   cargo run --release -- digests <client dir>/gumpartLegacyMUL.uop ...
+
+[package]
+name = "uocf-vectors"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+uocf = { path = "UODYNAMAPPER/lib/uocf" }

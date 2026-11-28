@@ -158,10 +158,10 @@ TEST_CASE("uofiles: zlib payloads")
         REQUIRE(entry != nullptr);
 
         std::vector<std::uint8_t> payload;
-        std::vector<std::uint8_t> scratch;
+        uofiles::UopReadBuffers scratch;
         REQUIRE_MESSAGE(package.read(*entry, payload, err, &scratch), err.message);
         CHECK(payload == plain);
-        CHECK(scratch == slot.stored);
+        CHECK(scratch.stored == slot.stored);
         REQUIRE(package.read(*entry, payload, err));   // without scratch
         CHECK(payload == plain);
 
@@ -194,9 +194,9 @@ TEST_CASE("uofiles: zlib payloads")
     }
 }
 
-TEST_CASE("uofiles: compressions the library does not read")
+TEST_CASE("uofiles: a compression the library does not know")
 {
-    for (std::uint16_t compression : {std::uint16_t{2}, std::uint16_t{3}, std::uint16_t{9}})
+    for (std::uint16_t compression : {std::uint16_t{4}, std::uint16_t{9}, std::uint16_t{0xFFFF}})
     {
         UopSlot slot = plain_slot(kHash0, "xyz");
         slot.compression = compression;

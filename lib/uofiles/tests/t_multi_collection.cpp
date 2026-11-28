@@ -1,3 +1,4 @@
+#include "codec_vectors.h"
 #include "test_files.h"
 #include <doctest/doctest.h>
 #include <ostream>
@@ -341,4 +342,40 @@ TEST_CASE("uofiles: MultiFiles reads multi.mul and MultiCollection.uop")
     files.close();
     CHECK_FALSE(files.is_open());
     CHECK(files.read(1, out, err, &scratch, &source) == ReadStatus::missing);
+}
+
+TEST_CASE("uofiles: MultiCollection entries stored with the Mythic and zlib+BWT codecs")
+{
+    // uocf's encodings of entry 126 with kParts (codec_vectors.h).
+    namespace v = uofiles_test::uocf_vectors;
+    const std::vector<std::uint8_t> plain = uofiles_test::from_hex(v::multi_entry_plain);
+    REQUIRE(plain == entry(126, kParts).data);
+    const std::vector<std::uint8_t> bwt = uofiles_test::from_hex(v::multi_entry_zlib_bwt);
+
+    std::vector<UopSlot> slots(3);
+    slots[0].hash = kHash126;
+    slots[0].stored = uofiles_test::from_hex(v::multi_entry_mythic);
+    slots[0].size = static_cast<std::uint32_t>(plain.size());
+    slots[0].compression = 2;
+    slots[1].hash = kHash1;                                         // uocf's size field: the payload length.
+    slots[1].stored = bwt;
+    slots[1].size = static_cast<std::uint32_t>(plain.size());
+    slots[1].compression = 3;
+    slots[2].hash = kHash7;                                         // The clients': the length of the stage.
+    slots[2].stored = bwt;
+    slots[2].size = static_cast<std::uint32_t>(uofiles_test::zlib_inflate(bwt).size());
+    slots[2].compression = 3;
+    TempFile file(uofiles_test::make_uop(4, slots, 10));
+
+    uofiles::MultiCollectionFile collection;
+    uofiles::Error err;
+    REQUIRE_MESSAGE(collection.open(file.path(), err), err.message);
+    std::vector<MultiComponent> out;
+    uofiles::ReadScratch scratch;
+    for (std::uint32_t id : {126u, 1u, 7u})
+    {
+        CAPTURE(id);
+        REQUIRE_MESSAGE(collection.read(id, out, err, &scratch) == ReadStatus::found, err.message);
+        check_kparts(out, false);
+    }
 }

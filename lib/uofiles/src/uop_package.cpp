@@ -4,12 +4,6 @@
 #include <algorithm>
 #include <unordered_set>
 
-#if defined(UOFILES_ZLIB_SUBDIR_HEADER)
-#   include <zlib/zlib.h>
-#else
-#   include <zlib.h>
-#endif
-
 namespace uofiles
 {
 
@@ -181,41 +175,23 @@ bool UopPackage::read_stored_at(const UopEntry& entry, std::uint64_t offset, std
 }
 
 bool UopPackage::read(const UopEntry& entry, std::vector<std::uint8_t>& out, Error& err,
-                      std::vector<std::uint8_t>* scratch) const
+                      UopReadBuffers* buffers) const
 {
-    switch (static_cast<UopCompression>(entry.compression))
+    if (entry.compression == static_cast<std::uint16_t>(UopCompression::none))
+        return read_stored(entry, out, err);
+
+    UopReadBuffers local;
+    UopReadBuffers& scratch = (buffers != nullptr) ? *buffers : local;
+    if (!read_stored(entry, scratch.stored, err))
+        return false;
+    if (!decode_uop_payload(entry.compression, scratch.stored, entry.size, out, err, &scratch.stage))
     {
-        case UopCompression::none:
-            return read_stored(entry, out, err);
-
-        case UopCompression::zlib:
-        {
-            std::vector<std::uint8_t> local;
-            std::vector<std::uint8_t>& packed = (scratch != nullptr) ? *scratch : local;
-            if (!read_stored(entry, packed, err))
-                return false;
-            out.resize(entry.size);
-            if (entry.size == 0)
-                return true;
-            uLongf unpacked_size = static_cast<uLongf>(entry.size);
-            const int result = uncompress(out.data(), &unpacked_size, packed.data(), static_cast<uLong>(packed.size()));
-            if (result != Z_OK || unpacked_size != entry.size)
-            {
-                err.set(Errc::decompress_failed, "'" + m_file.path() + "': the zlib payload in slot " +
-                                                     std::to_string(entry.slot) + " does not inflate to " +
-                                                     std::to_string(entry.size) + " bytes (zlib result " +
-                                                     std::to_string(result) + ")");
-                return false;
-            }
-            return true;
-        }
-
-        default:
-            err.set(Errc::unsupported, "'" + m_file.path() + "': the payload in slot " + std::to_string(entry.slot) +
-                                           " uses compression " + std::to_string(entry.compression) +
-                                           " (only none and zlib are read)");
-            return false;
+        const char* codec = uop_compression_name(entry.compression);
+        err.message = "'" + m_file.path() + "', the payload in slot " + std::to_string(entry.slot) +
+                      ((codec != nullptr) ? std::string(" (") + codec + ")" : std::string()) + ": " + err.message;
+        return false;
     }
+    return true;
 }
 
 } // namespace uofiles

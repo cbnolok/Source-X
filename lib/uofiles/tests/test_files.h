@@ -123,6 +123,48 @@ inline std::vector<std::uint8_t> zlib_compress(const std::vector<std::uint8_t>& 
     return packed;
 }
 
+/// The bytes of a zlib stream (the whole of packed), inflated by zlib.
+inline std::vector<std::uint8_t> zlib_inflate(const std::vector<std::uint8_t>& packed)
+{
+    z_stream stream{};
+    REQUIRE(inflateInit(&stream) == Z_OK);
+    stream.next_in = const_cast<Bytef*>(packed.data());
+    stream.avail_in = static_cast<uInt>(packed.size());
+    std::vector<std::uint8_t> plain;
+    std::uint8_t chunk[4096];
+    int result = Z_OK;
+    while (result == Z_OK)
+    {
+        stream.next_out = chunk;
+        stream.avail_out = static_cast<uInt>(sizeof(chunk));
+        result = inflate(&stream, Z_NO_FLUSH);
+        plain.insert(plain.end(), chunk, chunk + (sizeof(chunk) - stream.avail_out));
+    }
+    inflateEnd(&stream);
+    REQUIRE(result == Z_STREAM_END);
+    return plain;
+}
+
+/// The bytes of a string of hex digits, two per byte (the form of codec_vectors.h).
+inline std::vector<std::uint8_t> from_hex(const char* hex)
+{
+    auto digit = [](char c) -> std::uint8_t {
+        if (c >= '0' && c <= '9')
+            return static_cast<std::uint8_t>(c - '0');
+        if (c >= 'a' && c <= 'f')
+            return static_cast<std::uint8_t>(c - 'a' + 10);
+        REQUIRE((c >= 'A' && c <= 'F'));
+        return static_cast<std::uint8_t>(c - 'A' + 10);
+    };
+    std::vector<std::uint8_t> out;
+    for (; hex[0] != '\0'; hex += 2)
+    {
+        REQUIRE(hex[1] != '\0');
+        out.push_back(static_cast<std::uint8_t>((digit(hex[0]) << 4u) | digit(hex[1])));
+    }
+    return out;
+}
+
 /// One entry to lay out in a hand-made UOP package. A slot with no payload is laid out as an empty (all-zero) slot.
 struct UopSlot
 {
@@ -219,7 +261,10 @@ inline std::string env(const char* name)
 
 /// The real-client directories of the gated tests, empty when unset (the tests are then skipped):
 ///  UOFILES_CC_DIR: a Classic Client with both multi.idx/multi.mul and MultiCollection.uop (2024 or later);
-///  UOFILES_EC_DIR: an Enhanced Client; UOFILES_KR_DIR: the Kingdom Reborn client.
+///  UOFILES_EC_DIR: an Enhanced Client; UOFILES_KR_DIR: the Kingdom Reborn client;
+///  UOFILES_CODEC_CC_DIR: a Classic Client whose gumpartLegacyMUL.uop is stored with zlib+BWT (the 2026 one), and
+///  UOFILES_CODEC_PLAIN_CC_DIR: an older Classic Client, whose gumpartLegacyMUL.uop is stored plain (the 2024 one);
+///  UOFILES_CODEC_EC_DIR: an Enhanced Client whose Interface.uop and LocalizedStrings.uop use zlib+BWT (2026).
 inline std::string client_file(const char* env_name, const char* file_name)
 {
     const std::string dir = env(env_name);
