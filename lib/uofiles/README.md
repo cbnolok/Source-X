@@ -9,7 +9,7 @@ What it reads today:
 | File | Header | Notes |
 |---|---|---|
 | UOP packages (`*.uop`), versions 4 and 5 | `uop_package.h`, `uop_hash.h`, `uop_codec.h` | Entry table, lookup by name hash; payloads stored plain, zlib, Mythic or zlib+BWT. |
-| `multi.idx` / `multi.mul` | `multi.h` (`MulMultiFile`) | 12- and 16-byte (High Seas) records, layout given or detected. |
+| `multi.idx` / `multi.mul` | `multi.h` (`MulMultiFile`, `read_mul_index`) | 12- and 16-byte (High Seas) records, layout given or detected from the index. |
 | `MultiCollection.uop` | `multi.h` (`MultiCollectionFile`) | Classic/Enhanced Client and Kingdom Reborn dialects; `housing.bin` raw or decoded. |
 | Both multi sources | `multi.h` (`MultiFiles`) | One call; `multi.mul` first by default. |
 | `mapNLegacyMUL.uop` | `map.h` (`MapUopFile`) | The terrain blocks, by chunk, versions 4 and 5; compressed chunks decoded and cached. |

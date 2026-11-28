@@ -69,9 +69,9 @@ void decode_mul_multi(std::span<const std::uint8_t> bytes, MulMultiLayout layout
     }
 }
 
-bool MulMultiFile::open(const std::string& idx_path, const std::string& mul_path, MulMultiLayout layout, Error& err)
+bool read_mul_index(const std::string& idx_path, std::vector<MulIndexEntry>& out, Error& err)
 {
-    close();
+    out.clear();
     BinaryFile idx;
     if (!idx.open(idx_path, err))
         return false;
@@ -79,14 +79,22 @@ bool MulMultiFile::open(const std::string& idx_path, const std::string& mul_path
     std::vector<std::uint8_t> bytes(count * kIndexRecordSize);
     if (!idx.read_at(0, bytes.data(), bytes.size(), err))
         return false;
-    idx.close();
 
-    std::vector<MulIndexEntry> index(count);
+    out.resize(count);
     for (std::size_t i = 0; i < count; ++i)
     {
-        index[i].offset = detail::load_u32(bytes.data() + i * kIndexRecordSize);
-        index[i].length = detail::load_u32(bytes.data() + i * kIndexRecordSize + 4);
+        out[i].offset = detail::load_u32(bytes.data() + i * kIndexRecordSize);
+        out[i].length = detail::load_u32(bytes.data() + i * kIndexRecordSize + 4);
     }
+    return true;
+}
+
+bool MulMultiFile::open(const std::string& idx_path, const std::string& mul_path, MulMultiLayout layout, Error& err)
+{
+    close();
+    std::vector<MulIndexEntry> index;
+    if (!read_mul_index(idx_path, index, err))
+        return false;
     if (layout == MulMultiLayout::automatic)
     {
         layout = detect_mul_multi_layout(index);

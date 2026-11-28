@@ -99,9 +99,11 @@ would break houses that work today. `MultiFiles::set_priority` lets other projec
 as patches (bit 31 of the length); only their records are decoded by the library (`decode_mul_multi`). Moving verdata means moving its file ids too, and one of them is wrong (see
 section 7). That is a behaviour decision of its own.
 
-**The multi.mul layout comes from Sphere.** `CUOInstall::DetectMulVersions` decides the record size from entry 0.
-The library could decide from all the entries (`detect_mul_multi_layout`, which decides every client measured),
-but the adapter passes it Sphere's choice, so that no client reads differently than before.
+**The multi.mul layout comes from Sphere.** `CUOInstall::DetectMulVersions` decides the record size, and the adapter
+passes it to the library. Since fix/multi-mul-load it decides from all the entries (`read_mul_index`,
+`detect_mul_multi_layout`), and from entry 0 alone only when they fit both sizes or neither, as before. Both rules
+give the same layout on the 5 clients with a multi.idx (2 of 12-byte records, 3 of 16), so none reads differently;
+the new one also reads the files whose first multi is empty or 48 bytes long (section 7).
 
 **Every map package, any version, and no fallback.** Sphere's own UOP parser is gone: `MapUopFile` reads the
 version 4 and 5 packages, cross-checked on the version 4 `map0xLegacyMUL.uop` of the 2026 Classic Client (113
@@ -384,7 +386,8 @@ otherwise.
 5. **The High Seas multi layout is decided from entry 0 only.** If multi 0 has no data, `ReadMulIndex` fails and a
    High Seas multi.mul is read as 12-byte records. Repro: a High Seas multi.idx with entry 0 `{0xFFFFFFFF, 0}`
    and entry 1 of 32 bytes: multi 1 loads as 2 shifted 12-byte records. An entry 0 of 48 bytes in a pre-High
-   Seas file is misread the other way. The comment in `DetectMulVersions` notes the risk.
+   Seas file is misread the other way. The comment in `DetectMulVersions` notes the risk. Fixed
+   (fix/multi-mul-load): every entry decides (section 3).
 6. **More than 256 map chunks.** The old parser writes `m_UopMapAddress[index][x]` for every matching
    `x < declared count`, so a package with more than 256 chunks writes into the next map's row. Repro: a
    hand-made map package with 257 chunks. Fixed: the table is gone, and `MapUopFile` reads any number of chunks.

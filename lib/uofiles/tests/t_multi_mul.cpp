@@ -174,3 +174,34 @@ TEST_CASE("uofiles: multi.idx with an undecided layout, and missing files")
     CHECK(err.code == uofiles::Errc::open_failed);
     CHECK(file.index().empty());
 }
+
+TEST_CASE("uofiles: read_mul_index")
+{
+    Bytes idx;
+    idx.u32(0xFFFFFFFFu).u32(0).u32(7);
+    idx.u32(0).u32(0x80000030u).u32(0);
+    idx.u32(48).u32(16).u32(0);
+    idx.u8(1).u8(2).u8(3);                       // a partial record: ignored
+    TempFile idx_file(idx.data, ".idx");
+
+    std::vector<MulIndexEntry> index{MulIndexEntry{}};
+    uofiles::Error err;
+    REQUIRE_MESSAGE(uofiles::read_mul_index(idx_file.path(), index, err), err.message);
+    REQUIRE(index.size() == 3);
+    CHECK_FALSE(index[0].has_data());
+    CHECK(index[1].offset == 0);
+    CHECK(index[1].length == 0x80000030u);
+    CHECK(index[1].data_length() == 0x30u);
+    CHECK(index[2].offset == 48);
+    CHECK(index[2].length == 16);
+    CHECK(uofiles::detect_mul_multi_layout(index) == MulMultiLayout::highseas16);
+
+    TempFile empty_file(Bytes().data, ".idx");
+    REQUIRE(uofiles::read_mul_index(empty_file.path(), index, err));
+    CHECK(index.empty());
+
+    index.resize(2);
+    CHECK_FALSE(uofiles::read_mul_index("uofiles_no_such_multi.idx", index, err));
+    CHECK(err.code == uofiles::Errc::open_failed);
+    CHECK(index.empty());
+}

@@ -281,15 +281,33 @@ void CUOInstall::DetectMulVersions()
 	if ( m_File[VERFILE_TILEDATA].IsFileOpen() && m_File[VERFILE_TILEDATA].GetLength() >= 3188736 )
 		m_FileFormat[VERFILE_TILEDATA] = VERFORMAT_HIGHSEAS;
 
-	// check for High Seas multi format
-	// we can't use multi.mul length because it varies and multi.idx is always 98184 bytes, the best option
-	// so far seems to be to check the size of the first entry to see if its length is divisible by the new
-	// format length (risky if the first entry is custom and happens to be be divisible by both lengths)
-	// (multi.idx can be missing when the client has MultiCollection.uop.)
-	CUOIndexRec index;
-	if (m_File[VERFILE_MULTIIDX].IsFileOpen() &&
-		ReadMulIndex( VERFILE_MULTIIDX, VERFILE_MULTI, 0x00, index) && (index.GetBlockLength() % sizeof(CUOMultiItemRec_HS)) == 0)
-		m_FileFormat[VERFILE_MULTIIDX] = VERFORMAT_HIGHSEAS;
+	// check for High Seas multi format (16-byte records, 12 before). multi.mul's length varies and multi.idx is always
+	//  98184 bytes, so the lengths of the multi.idx entries decide (uofiles::detect_mul_multi_layout): High Seas when
+	//  every entry with data is a multiple of 16 and one is not of 12, the old format in the opposite case. When they
+	//  fit both or neither, the first entry decides, as it did alone before: High Seas when its length is a multiple
+	//  of 16. (multi.idx can be missing when the client has MultiCollection.uop.)
+	if (m_File[VERFILE_MULTIIDX].IsFileOpen())
+	{
+		std::vector<uofiles::MulIndexEntry> index;
+		uofiles::Error err;
+		if (!uofiles::read_mul_index(m_File[VERFILE_MULTIIDX].GetFilePath(), index, err))
+		{
+			g_Log.EventError("Can't read the multi.idx entries: %s.\n", err.message.c_str());
+			return;
+		}
+		switch (uofiles::detect_mul_multi_layout(index))
+		{
+			case uofiles::MulMultiLayout::highseas16:
+				m_FileFormat[VERFILE_MULTIIDX] = VERFORMAT_HIGHSEAS;
+				break;
+			case uofiles::MulMultiLayout::classic12:
+				break;
+			case uofiles::MulMultiLayout::automatic:
+				if (!index.empty() && index[0].has_data() && (index[0].data_length() % sizeof(CUOMultiItemRec_HS)) == 0)
+					m_FileFormat[VERFILE_MULTIIDX] = VERFORMAT_HIGHSEAS;
+				break;
+		}
+	}
 }
 
 bool CUOInstall::OpenFile( CSFile & file, lpctstr pszName, word wFlags )

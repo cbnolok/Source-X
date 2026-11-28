@@ -1,12 +1,16 @@
 // CUOMulti on hand-made files: the multi patches of verdata.mul, which CUOMulti::Load reads itself (CUOMultiSource
-//  reads multi.mul and MultiCollection.uop).
+//  reads multi.mul and MultiCollection.uop), and the multi.mul record size CUOInstall::DetectMulVersions decides.
 #include <doctest/doctest.h>
 #include "../../src/common/CServerMap.h"
 #include "../../src/common/CUOInstall.h"
 #include "../../src/game/uo_files/CUOMultiItemRec.h"
 #include "test_files.h"     // lib/uofiles/tests: the byte building and the temporary files, no reader
+#include <algorithm>
+#include <array>
 #include <cstdint>
+#include <iterator>
 #include <ostream>
+#include <string>
 #include <vector>
 
 using uofiles_test::Bytes;
@@ -132,4 +136,48 @@ TEST_CASE("CUOMulti: a verdata.mul multi patch is read in whole records")
             CHECK(pItem->m_shipAccess == (fHighSeas ? i : 0u));
         }
     }
+}
+
+TEST_CASE("CUOInstall::DetectMulVersions: the multi.mul record size from every multi.idx entry")
+{
+    struct Case
+    {
+        const char* name;
+        std::vector<std::array<std::uint32_t, 2>> entries;  // offset, length
+        VERFILE_FORMAT expected;
+    };
+    constexpr std::uint32_t kNone = 0xFFFFFFFFu;
+    const Case cases[] = {
+        // Decided by the entries.
+        {"16-byte records, the first multi empty", {{kNone, 0}, {0, 32}, {32, 16}}, VERFORMAT_HIGHSEAS},
+        {"12-byte records, the first multi of 48 bytes", {{0, 48}, {48, 24}, {72, 12}}, VERFORMAT_ORIGINAL},
+        {"16-byte records", {{0, 32}, {32, 16}}, VERFORMAT_HIGHSEAS},
+        {"12-byte records", {{0, 24}, {24, 12}}, VERFORMAT_ORIGINAL},
+        {"16-byte records, a verdata mark", {{0, 0x80000020u}, {32, 16}}, VERFORMAT_HIGHSEAS},
+        // Undecided: the first entry decides, as before.
+        {"multiples of 48 only, the first one", {{0, 48}, {48, 96}}, VERFORMAT_HIGHSEAS},
+        {"16 and 12 bytes, the first of 16", {{0, 16}, {16, 12}}, VERFORMAT_HIGHSEAS},
+        {"12 and 16 bytes, the first of 12", {{0, 12}, {12, 16}}, VERFORMAT_ORIGINAL},
+        {"no data", {{kNone, 0}, {kNone, 0}}, VERFORMAT_ORIGINAL},
+        {"empty", {}, VERFORMAT_ORIGINAL},
+    };
+
+    VERFILE_FORMAT oldFormats[VERFILE_QTY];
+    std::copy(std::begin(g_Install.m_FileFormat), std::end(g_Install.m_FileFormat), std::begin(oldFormats));
+    REQUIRE_FALSE(g_Install.m_File[VERFILE_MULTIIDX].IsFileOpen());
+    REQUIRE_FALSE(g_Install.m_File[VERFILE_TILEDATA].IsFileOpen());
+    for (const Case& c : cases)
+    {
+        const std::string sName(c.name);
+        CAPTURE(sName);
+        Bytes idx;
+        for (const auto& entry : c.entries)
+            idx.u32(entry[0]).u32(entry[1]).u32(0);
+        const TempFile idxFile(idx.data, ".idx");
+        REQUIRE(g_Install.m_File[VERFILE_MULTIIDX].Open(idxFile.path().c_str(), OF_READ | OF_SHARE_DENY_WRITE));
+        g_Install.DetectMulVersions();
+        g_Install.m_File[VERFILE_MULTIIDX].Close();
+        CHECK(g_Install.m_FileFormat[VERFILE_MULTIIDX] == c.expected);
+    }
+    std::copy(std::begin(oldFormats), std::end(oldFormats), std::begin(g_Install.m_FileFormat));
 }

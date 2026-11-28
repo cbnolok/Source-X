@@ -82,6 +82,9 @@ struct MulIndexEntry
 ///  are all multiples of 12, 31 also of 16; the 324 to 800 of 7.0.x High Seas files all multiples of 16).
 MulMultiLayout detect_mul_multi_layout(std::span<const MulIndexEntry> index) noexcept;
 
+/// Reads multi.idx whole into out (replacing it): one entry per 12 bytes, a partial record at the end ignored.
+bool read_mul_index(const std::string& idx_path, std::vector<MulIndexEntry>& out, Error& err);
+
 /// Decodes the records of one multi.mul entry into out (replacing it): size / record size components. Trailing
 ///  bytes that make no whole record are ignored, as Sphere's reader does. layout must not be automatic.
 void decode_mul_multi(std::span<const std::uint8_t> bytes, MulMultiLayout layout, std::vector<MultiComponent>& out);
