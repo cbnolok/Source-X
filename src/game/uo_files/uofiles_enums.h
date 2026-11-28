@@ -1114,7 +1114,7 @@ enum TERRAINID_TYPE
 /////////////////////////////////////////////////////////////////
 // File blocks
 
-enum VERFILE_TYPE		// skew list. (verdata.mul)
+enum VERFILE_TYPE		// the client files of CUOInstall::m_File. Not the verdata.mul file ids: see VerDataFileId (CUOInstall.cpp).
 {
     VERFILE_ARTIDX		= 0x00,	// "artidx.mul" = Index to ART
     VERFILE_ART			= 0x01, // "art.mul" = Artwork such as ground, objects, etc.

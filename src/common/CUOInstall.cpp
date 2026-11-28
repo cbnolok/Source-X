@@ -704,6 +704,37 @@ void CVerDataMul::Unload()
 	m_Data.clear();
 }
 
+// The verdata.mul file id of a file of CUOInstall::m_File (UO SDK; uocf, classic/verdata.rs), -1 for a file that
+//  verdata.mul doesn't patch. The ids follow another order than VERFILE_TYPE: the maps first.
+static constexpr int VerDataFileId(VERFILE_TYPE type) noexcept
+{
+	switch (type)
+	{
+		case VERFILE_MAP:		return 0;	// map0.mul
+		case VERFILE_STAIDX:	return 1;	// staidx0.mul
+		case VERFILE_STATICS:	return 2;	// statics0.mul
+		case VERFILE_ARTIDX:	return 3;
+		case VERFILE_ART:		return 4;
+		case VERFILE_ANIMIDX:	return 5;
+		case VERFILE_ANIM:		return 6;
+		case VERFILE_SOUNDIDX:	return 7;
+		case VERFILE_SOUND:		return 8;
+		case VERFILE_TEXIDX:	return 9;
+		case VERFILE_TEXMAPS:	return 10;
+		case VERFILE_GUMPIDX:	return 11;
+		case VERFILE_GUMPART:	return 12;
+		case VERFILE_MULTIIDX:	return 13;
+		case VERFILE_MULTI:		return 14;
+		case VERFILE_SKILLSIDX:	return 15;
+		case VERFILE_SKILLS:	return 16;
+		case VERFILE_TILEDATA:	return 30;
+		case VERFILE_ANIMDATA:	return 31;
+		case VERFILE_HUES:		return 32;
+		default:				return -1;
+	}
+}
+static_assert(VerDataFileId(VERFILE_MULTI) == 0x0E && VerDataFileId(VERFILE_TILEDATA) == 0x1E, "verdata.mul file ids");
+
 bool CVerDataMul::FindVerDataBlock(VERFILE_TYPE type, dword id, CUOIndexRec & Index) const
 {
 	ADDTOCALLSTACK("CVerDataMul::FindVerDataBlock");
@@ -717,7 +748,13 @@ bool CVerDataMul::FindVerDataBlock(VERFILE_TYPE type, dword id, CUOIndexRec & In
 		return false;
 	}
 
-	dword dwIndex = VERDATA_MAKE_INDEX(type, id);
+	const int iFile = VerDataFileId(type);
+	if (iFile < 0)
+	{
+		return false;
+	}
+
+	dword dwIndex = VERDATA_MAKE_INDEX((dword)iFile, id);
 	const CUOVersionBlock * pArray = m_Data.data();
 	int iLow = 0;
 	while (iLow <= iHigh)

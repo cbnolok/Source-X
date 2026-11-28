@@ -30,7 +30,7 @@ struct CUOVersionBlock
 {
     // First 4 bytes of this file = the qty of records.
 private:
-    dword m_file;  // file type id. VERFILE_TYPE (ex.tiledata = 0x1E)
+    dword m_file;  // verdata.mul file id, not a VERFILE_TYPE (see VerDataFileId). ex. tiledata = 0x1E, multi.mul = 0x0E
     dword m_block; // tile number. ( items = itemid + 0x200 )
 public:
     dword m_filepos; // pos in this file to find the patch block.
