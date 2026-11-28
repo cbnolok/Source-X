@@ -5411,7 +5411,10 @@ bool CChar::MoveToChar(const CPointMap& pt, bool fStanding, bool fCheckLocationE
 
     if (fCheckLocationEffects && (CheckLocationEffects(fStanding) == TRIGRET_RET_FALSE) && ptOld.IsValidPoint())
     {
+        // back to the previous location, and to its sector
         SetTopPoint(ptOld);
+        if (CSector* pSectorOld = ptOld.GetSector())
+            pSectorOld->MoveCharToSector(this);
         return false;
     }
 	return true;

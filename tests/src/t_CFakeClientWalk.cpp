@@ -11,6 +11,7 @@
 #include "../../src/game/clients/CClient.h"
 #include "../../src/game/items/CItem.h"
 #include "../../src/game/items/CItemContainer.h"
+#include "../../src/game/CSector.h"
 #include "../../src/game/CServerConfig.h"
 #include <ostream>
 #include <string>
@@ -21,6 +22,15 @@ namespace
 [ITEMDEF 080]
 DEFNAME=i_fixture_wall
 TYPE=t_normal
+)";
+
+    // An item that refuses the steps onto it (@Step RETURN 1: CChar::CheckLocationEffects).
+    constexpr std::string_view kStepScript = R"(
+[ITEMDEF 0e21]
+DEFNAME=i_fixture_step_refused
+TYPE=t_normal
+ON=@Step
+RETURN 1
 )";
 
     constexpr byte kbNotoInnocent = 1;  // The notoriety of a new player (blue).
@@ -125,6 +135,41 @@ TEST_SUITE("Fixture walking")
         CHECK(client.Walk(DIR_S) == CFakeClient::WalkResult::Accepted);
         CHECK(client.Walk(DIR_S) == CFakeClient::WalkResult::Accepted);
         CheckAt(client, 100, 101);
+        CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+    }
+
+    TEST_CASE("Walking: a step refused by @Step into the next sector leaves the char in its sector")
+    {
+        // The step is made (MoveToChar: the char goes to the sector of the new point), then refused by the item: the
+        //  char goes back to its point, and to its sector.
+        REQUIRE(CTestEngine::LoadScript("t_cfakeclientwalk_step", kStepScript));
+        CTestRegionScope region(WholeMap());
+        CTestRunModeScope run;
+        CTestObjects objs;
+        // The sectors are 64 wide: x 63 is the last column of a sector, x 64 the first of the next one.
+        CItem* pItem = objs.Keep(CItem::CreateScript(ITEMID_TYPE(0x0E21)));
+        REQUIRE(pItem != nullptr);
+        REQUIRE(pItem->MoveTo(CTestEngine::Point(64, 100)));
+
+        CFakeClient client;
+        CChar* pChar = client.Login(CTestEngine::Point(63, 100));
+        CSector* pSector = pChar->GetTopSector();
+        REQUIRE(pSector != nullptr);
+        REQUIRE(pSector != CTestEngine::Point(64, 100).GetSector());
+        REQUIRE(pSector->IsCharActiveIn(pChar));
+
+        REQUIRE(client.Walk(DIR_E) == CFakeClient::WalkResult::Accepted);   // The turn.
+        CHECK(client.Walk(DIR_E) == CFakeClient::WalkResult::Rejected);
+        CheckAt(client, 63, 100);
+        CHECK(pChar->GetTopSector() == pSector);
+        CHECK(pSector->IsCharActiveIn(pChar));
+        CHECK_FALSE(CTestEngine::Point(64, 100).GetSector()->IsCharActiveIn(pChar));
+
+        // It walks on from there.
+        CHECK(client.Walk(DIR_W) == CFakeClient::WalkResult::Accepted);
+        CHECK(client.Walk(DIR_W) == CFakeClient::WalkResult::Accepted);
+        CheckAt(client, 62, 100);
+        CHECK(pSector->IsCharActiveIn(pChar));
         CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
     }
 

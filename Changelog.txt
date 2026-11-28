@@ -4283,3 +4283,6 @@ When setting a property like MORE to the a spell or skill defname, trying to rea
 
 28-11-2026, cbnolok
 - Fixed: a step refused as too fast (EF_FastWalkPrevention, or WalkBuffer with @UserExWalkLimit) was made anyway: the character moved, with the effects of the step (region triggers, teleports, traps), and its client was put there, while the other clients kept seeing it where it was. The speed checks now come before the step: a step refused leaves the character where it was.
+
+28-11-2026, cbnolok
+- Fixed: a step refused by @Step (of an item, a region or a room) into another sector put the char back on its point, but left it in the list of the other sector until its next move (the searches of the objects around a point look in the sectors of the area).

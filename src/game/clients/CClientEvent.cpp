@@ -942,7 +942,10 @@ bool CClient::Event_Walk( byte rawdir, byte sequence ) // Player moves
 		TRIGRET_TYPE iRet = m_pChar->CheckLocationEffects(false);
 		if (iRet == TRIGRET_RET_FALSE)
 		{
-			m_pChar->SetUnkPoint(ptOld);	// we already moved, so move back to previous location
+			// we already moved, so move back to previous location, and to its sector
+			m_pChar->SetUnkPoint(ptOld);
+			if (CSector* pSectorOld = ptOld.GetSector())
+				pSectorOld->MoveCharToSector(m_pChar);
 			new PacketMovementRej(this, sequence);
 			return false;
 		}
