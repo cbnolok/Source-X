@@ -904,6 +904,34 @@ bool CClient::Event_Walk( byte rawdir, byte sequence ) // Player moves
 		// To get milliseconds precision we must get the system clock manually at each walk request (the server clock advances only at every tick).
 		const int64 iCurTime = CWorldGameTime::GetCurrentTime().GetTimeRaw();
 
+		// The speed checks come before the step: a step rejected must leave the char where it was (the rejection puts the
+		//  client back where the char is), without the effects of the step (region triggers, CheckLocationEffects).
+		const bool fRunning = ((rawdir & DIR_MASK_RUNNING) != 0);
+		const bool fFastWalkPrevention = (IsSetEF(EF_FastWalkPrevention) && !m_pChar->IsPriv(PRIV_GM));
+		if (fFastWalkPrevention)
+		{
+			// FIXME:THIS SYSTEM DO NOT WORK SEE DETAIL DOWN
+			if (iCurTime < m_timeNextEventWalk)		// fastwalk detected (speedhack)
+			{
+				g_Log.Event(LOGL_WARN | LOGM_CHEAT, "Fastwalk detection for '%s', this player will notice a lag\n", GetAccount()->GetName());
+				new PacketMovementRej(this, sequence);
+				return false;
+			}
+		}
+		else if (fRunning && !m_pChar->IsPriv(PRIV_GM) && (g_Cfg.m_iWalkBuffer))
+		{
+			//Run, Not GM , walkbuffer active on ini, not on multi (boat): the region the char is in, before the step
+			const CRegionWorld* pArea = m_pChar->GetRegion();
+			if (!(pArea && pArea->_pMultiLink) && !Event_CheckWalkBuffer(rawdir))
+			{
+				new PacketMovementRej(this, sequence);
+				g_Log.Event(LOGL_WARN | LOGM_CHEAT, "PacketMovement Rejected for '%s', Speedhack or WalkRegen ini setting?\n", GetAccount()->GetName());
+				m_timeLastEventWalk = iCurTime;
+				++m_iWalkStepCount;					// Increase step count to use on next walk buffer checks
+				return false;
+			}
+		}
+
 		if (!m_pChar->MoveToChar(pt, false, false))
 		{
 			new PacketMovementRej(this, sequence);
@@ -920,18 +948,10 @@ bool CClient::Event_Walk( byte rawdir, byte sequence ) // Player moves
 		}
 
 		// Set running flag if I'm running
-		m_pChar->StatFlag_Mod(STATF_FLY, (rawdir & DIR_MASK_RUNNING) ? true : false);
+		m_pChar->StatFlag_Mod(STATF_FLY, fRunning);
 
-		if (IsSetEF(EF_FastWalkPrevention) && !m_pChar->IsPriv(PRIV_GM))
+		if (fFastWalkPrevention)
 		{
-			// FIXME:THIS SYSTEM DO NOT WORK SEE DETAIL DOWN
-			if (iCurTime < m_timeNextEventWalk)		// fastwalk detected (speedhack)
-			{
-				g_Log.Event(LOGL_WARN | LOGM_CHEAT, "Fastwalk detection for '%s', this player will notice a lag\n", GetAccount()->GetName());
-				new PacketMovementRej(this, sequence);
-				return false;
-			}
-
 			int64 iDelay = 0;
 			if (m_pChar->IsStatFlag(STATF_ONHORSE | STATF_HOVERING) || (m_pChar->m_pPlayer->m_speedMode & 0x01))
 				iDelay = (rawdir & DIR_MASK_RUNNING) ? 100 : 200;	// 100ms : 200ms
@@ -945,15 +965,6 @@ bool CClient::Event_Walk( byte rawdir, byte sequence ) // Player moves
 			// FIXME: The offset delay should be calculate using the ping value of each player and a fix value of processor functionnality. The iDelay must ajust each tick depending of the ping
 			// The buffer system Event_CheckWalkBuffer seem more acurate because it permit some ajustment.
 			m_timeNextEventWalk = iCurTime + iDelay;
-		}
-		else if (m_pChar->IsStatFlag(STATF_FLY) && !m_pChar->IsPriv(PRIV_GM) && (g_Cfg.m_iWalkBuffer) && !m_pChar->GetRegion()->_pMultiLink && !Event_CheckWalkBuffer(rawdir) )
-				//Run, Not GM , walkbuffer active on ini, not on multi (boat)
-		{
-			new PacketMovementRej(this, sequence);
-			g_Log.Event(LOGL_WARN | LOGM_CHEAT, "PacketMovement Rejected for '%s', Speedhack or WalkRegen ini setting?\n", GetAccount()->GetName());
-			m_timeLastEventWalk = iCurTime;
-			++m_iWalkStepCount;					// Increase step count to use on next walk buffer checks
-			return false;
 		}
 
 		// Are we invis ?

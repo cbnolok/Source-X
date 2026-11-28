@@ -147,26 +147,37 @@ TEST_SUITE("Fixture walking")
         CheckAt(client, 101, 100);
     }
 
-    TEST_CASE("Walking: with the fast walk prevention, a step faster than a real client is rejected")
+    TEST_CASE("Walking: with the fast walk prevention, a step faster than a real client is rejected, the char stays")
     {
         CTestRegionScope region(WholeMap());
         CTestRunModeScope run;
         CTestExperimentalFlagsScope flags(EF_FastWalkPrevention);
-        CFakeClient client;
-        client.Login(CTestEngine::Point(100, 100));
+        CFakeClient client, watcher;
+        CChar* pChar = client.Login(CTestEngine::Point(100, 100));
+        watcher.Login(CTestEngine::Point(105, 100));
         REQUIRE(client.Walk(DIR_E) == CFakeClient::WalkResult::Accepted);
         REQUIRE(client.Walk(DIR_E) == CFakeClient::WalkResult::Accepted);
+        CheckAt(client, 101, 100);
 
+        // The step isn't made: the char stays (the client is put back there), the others see it there.
+        const size_t uiMoves = watcher.CountSent(0x77);
         CHECK(client.WalkNow(DIR_E) == CFakeClient::WalkResult::Rejected);
-        // The client is put where the server has the char.
-        const CPointMap pt = client.GetChar()->GetTopPoint();
-        CHECK(client.GetPlayer().x == pt.m_x);
-        CHECK(client.GetPlayer().y == pt.m_y);
+        CheckAt(client, 101, 100);
         CHECK(client.GetWalkSequence() == 0);
+        CHECK(watcher.CountSent(0x77) == uiMoves);
+        const CFakeClient::Mobile* pSeen = watcher.FindMobile(dword(pChar->GetUID()));
+        REQUIRE(pSeen != nullptr);
+        CHECK(pSeen->x == pChar->GetTopPoint().m_x);
 
         // At the pace of a real client again, it walks.
         CHECK(client.Walk(DIR_E) == CFakeClient::WalkResult::Accepted);
+        CheckAt(client, 102, 100);
+        CHECK(watcher.CountSent(0x77) == uiMoves + 1);
+        pSeen = watcher.FindMobile(dword(pChar->GetUID()));
+        REQUIRE(pSeen != nullptr);
+        CHECK(pSeen->x == 102);
         CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+        CHECK_MESSAGE(watcher.GetDesyncs().empty(), Join(watcher.GetDesyncs()));
     }
 
     TEST_CASE("Two clients of different versions: each sees the other come into view and move, in its own format")
