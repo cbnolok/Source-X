@@ -710,7 +710,7 @@ enum RACE_TYPE		// character race, used in new character creation (0x8D) and sta
 #define MINCLIVER_STATUS_V6			 7003000	// minimum client to receive v6 of 0x11 packet (7.0.30.0)
 
 // client versions (behaviours)
-#define MINCLIVER_CHECKWALKCODE		 1260000	// minimum client to use walk crypt codes for fastwalk prevention (obsolete)
+#define MINCLIVER_CHECKWALKCODE		 1260000	// minimum client to send the walk crypt code (fastwalk prevention, obsolete) in 0x02: 3 bytes before
 #define MINCLIVER_PADCHARLIST		 3000010	// minimum client to pad character list to at least 5 characters
 #define MINCLIVER_AUTOASYNC			 4000000	// minimum client to auto-enable async networking
 #define MINCLIVER_NOTOINVUL			 4000000	// minimum client required to view noto_invul health bar
@@ -727,6 +727,8 @@ enum RACE_TYPE		// character race, used in new character creation (0x8D) and sta
 
 // client versions (packets)
 #define MAXCLIVER_REVERSEIP			 4000000	// maximum client to reverse IP in 0xA8 packet
+#define MINCLIVER_CREATEHUES		 1260000	// minimum client to send the shirt and pants hues in 0x00 packet (100 bytes before)
+#define MINCLIVER_AFTERB9			 1260000	// minimum client to receive the packets after 0xB9 (0xBC, 0xBF): the end of the table of 1.25
 #define MINCLIVER_CUSTOMMULTI		 4000000	// minimum client to receive custom multi packets
 #define MINCLIVER_SPELLBOOK			 4000000	// minimum client to receive 0xBF.0x1B packet (4.0.0a)
 #define MINCLIVER_DAMAGE			 4000000	// minimum client to receive 0xBF.0x22 packet

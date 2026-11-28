@@ -127,26 +127,37 @@ TEST_SUITE("Fixture encrypted login")
         }
     }
 
-    TEST_CASE("The login of an encrypted 1.25 client: the login cipher on both connections, to the char list")
+    TEST_CASE("The login of an encrypted 1.25 client: the login cipher on both connections, then its char walks")
     {
+        // The 1.25 clients send 0x00 of 100 bytes and 0x02 of 3 (CTestPacketLengths.h): the server knows their
+        //  version from the keys.
         CTestCryptKeysScope keys;
         CTestRunModeScope run;
-        CTestStartLocScope start("fixture area", "fixture inn", CTestEngine::Point(150, 150));
+        CTestRegionScope region(WholeMap());
+        const CPointMap pt = CTestEngine::Point(150, 150);
+        CTestStartLocScope start("fixture area", "fixture inn", pt);
+        for (const CREID_TYPE id : {CREID_MAN, CREID_WOMAN})
+            CTestEngine::CharDef(id);
+        const dword uiObjs = CObjBase::sm_iCount;
 
         for (const dword dwVersion : kdw125Versions)
         {
             CAPTURE(dwVersion);
-            CFakeClient client(dwVersion, CFakeClient::Unconnected{true});
-            REQUIRE(client.ConnectLogin());
-            CHECK(client.GetAccount()->m_TagDefs.GetKeyNum("clientversion") == dwVersion);
-            CHECK(!client.WasVersionRequested());
-            CheckServerIP(client);
-            REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
-            REQUIRE(client.ConnectGame());
-            CHECK(client.GetNetState()->getCryptVersion() == dwVersion);
-            REQUIRE(client.GetCharList().vStarts.size() > start.GetIndex());
-            CHECK(client.GetCharList().vStarts[start.GetIndex()].sName == "fixture inn");
-            CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+            {
+                CFakeClient client(dwVersion, CFakeClient::Unconnected{true});
+                REQUIRE(client.ConnectLogin());
+                CHECK(client.GetAccount()->m_TagDefs.GetKeyNum("clientversion") == dwVersion);
+                CHECK(!client.WasVersionRequested());
+                CheckServerIP(client);
+                REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
+                REQUIRE(client.ConnectGame());
+                CHECK(client.GetNetState()->getCryptVersion() == dwVersion);
+                REQUIRE(client.GetCharList().vStarts.size() > start.GetIndex());
+                CHECK(client.GetCharList().vStarts[start.GetIndex()].sName == "fixture inn");
+                CreateAndWalk(client, start, pt);
+                CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+            }
+            CHECK(CObjBase::sm_iCount == uiObjs);
         }
     }
 
@@ -164,7 +175,8 @@ TEST_SUITE("Fixture encrypted login")
             CTestEngine::CharDef(id);
         const dword uiObjs = CObjBase::sm_iCount;
 
-        for (const auto& [dwVersion, pszVersion] : {std::pair<dword, const char*>{1'26'04'00, "1.26.4"}})
+        for (const auto& [dwVersion, pszVersion] : {std::pair<dword, const char*>{1'25'36'00, "1.25.36"},
+                                                   std::pair<dword, const char*>{1'26'04'00, "1.26.4"}})
         {
             CAPTURE(dwVersion);
             {

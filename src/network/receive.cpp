@@ -55,6 +55,20 @@ PacketCreate::PacketCreate(uint size) : Packet(size)
 {
 }
 
+uint PacketCreate::getExpectedLength(CNetState* net, Packet* packet)
+{
+	ADDTOCALLSTACK("PacketCreate::getExpectedLength");
+
+	// the clients before 1.26 send 0x00 without the shirt and pants hues (their version is the one of the encryption);
+	// the packets of the later clients (0xF8, 0x8D) derive from this one, with their length
+	const uint uiLength = Packet::getExpectedLength(net, packet);
+	const dword uiVersion = (net != nullptr) ? net->getCryptVersion() : 0;
+	if ((uiLength == 104) && (uiVersion != 0) && (uiVersion < MINCLIVER_CREATEHUES))
+		return 100;
+
+	return uiLength;
+}
+
 bool PacketCreate::onReceive(CNetState* net)
 {
 	ADDTOCALLSTACK("PacketCreate::onReceive");
@@ -87,8 +101,8 @@ bool PacketCreate::onReceive(CNetState* net)
 	skip(1); // shard index
     const byte startloc = readByte();
 	skip(8); // 4=slot, 4=ip
-    const auto shirthue = (HUE_TYPE)(readInt16());
-    const auto pantshue = (HUE_TYPE)(readInt16());
+    const auto shirthue = (HUE_TYPE)((getRemainingLength() >= 4) ? readInt16() : 0);
+    const auto pantshue = (HUE_TYPE)((getRemainingLength() >= 2) ? readInt16() : 0);
 
     const bool isFemale = (race_sex_flag % 2) != 0; // Even=Male, Odd=Female (rule applies to all clients)
 	RACE_TYPE rtRace = RACETYPE_HUMAN; // Human
@@ -254,6 +268,16 @@ block_creation:
  ***************************************************************************/
 PacketMovementReq::PacketMovementReq(uint size) : Packet(size)
 {
+}
+
+uint PacketMovementReq::getExpectedLength(CNetState* net, Packet* packet)
+{
+	// the clients before 1.26 send no walk crypt code (their version is the one of the encryption)
+	const dword uiVersion = (net != nullptr) ? net->getCryptVersion() : 0;
+	if ((uiVersion != 0) && (uiVersion < MINCLIVER_CHECKWALKCODE))
+		return 3;
+
+	return Packet::getExpectedLength(net, packet);
 }
 
 bool PacketMovementReq::onReceive(CNetState* net)

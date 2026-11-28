@@ -1339,6 +1339,7 @@ class PacketSeason : public PacketSend
 {
 public:
 	PacketSeason(const CClient* target, SEASON_TYPE season, bool playMusic);
+    virtual bool canSendTo(const CNetState* state) const override;
 };
 
 /***************************************************************************
@@ -1365,6 +1366,7 @@ class PacketExtended : public PacketSend
 {
 public:
 	PacketExtended(EXTDATA_TYPE type, uint len = 0, Priority priority = PRI_NORMAL);
+    virtual bool canSendTo(const CNetState* state) const override;
 };
 
 /***************************************************************************

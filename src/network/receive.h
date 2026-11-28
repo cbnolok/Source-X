@@ -39,6 +39,7 @@ class PacketCreate : public Packet
 {
 public:
 	PacketCreate(uint size = 104);
+    virtual uint getExpectedLength(CNetState* net, Packet* packet) override;
     virtual bool onReceive(CNetState* net) override;
 
 protected:
@@ -60,6 +61,7 @@ class PacketMovementReq : public Packet
 {
 public:
 	PacketMovementReq(uint size = 7);
+    virtual uint getExpectedLength(CNetState* net, Packet* packet) override;
     virtual bool onReceive(CNetState* net) override;
 };
 

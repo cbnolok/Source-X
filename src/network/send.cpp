@@ -31,6 +31,14 @@ namespace zlib {
 
 namespace
 {
+// The clients before 1.26 know no packet after 0xB9 (their table of the packets ends there): they would read it as
+// garbage. Their version is the one of the encryption.
+bool knowsPacketsAfterB9(const CNetState* pState)
+{
+    const dword dwVersion = pState->getCryptVersion();
+    return (dwVersion == 0) || (dwVersion >= MINCLIVER_AFTERB9);
+}
+
 constexpr dword kKrLoginProtocolMajor = 66;
 constexpr dword kLegacyVersionMajorFactor = 100'00'00;
 
@@ -3940,6 +3948,11 @@ PacketSeason::PacketSeason(const CClient* target, SEASON_TYPE season, bool playM
 	push(target);
 }
 
+bool PacketSeason::canSendTo(const CNetState* state) const
+{
+	return knowsPacketsAfterB9(state);
+}
+
 
 /***************************************************************************
 *
@@ -3971,6 +3984,11 @@ PacketExtended::PacketExtended(EXTDATA_TYPE type, uint len, Priority priority) :
 	initLength();
 
 	writeInt16((word)(type));
+}
+
+bool PacketExtended::canSendTo(const CNetState* state) const
+{
+	return knowsPacketsAfterB9(state);
 }
 
 
