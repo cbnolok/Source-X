@@ -36,6 +36,10 @@ namespace
     };
     constexpr dword kdwLastWithoutVersion = 1'26'04'00;
     constexpr dword kdwSeedWithVersion = 6'00'05'00;    // 0xEF reports the version (CFakeClient::ConnectLogin).
+    // The season (0xBC), of 3 bytes from 1.26.4i (by its table at 0x0050e6e0); the clients from 1.26.0 to 1.26.4b
+    //  read it of 2 bytes (1.26.4b at 0x0050a388), the season alone, and their handler ignores it (client_1.26.0.exe
+    //  at 0x00411c50, 1.26.4 at 0x00401e80).
+    constexpr dword kdwSeasonSound = 1'26'04'09;
 
     std::string Join(const std::vector<std::string>& vLines)
     {
@@ -121,6 +125,9 @@ TEST_SUITE("Fixture encrypted login")
 
                 // The server decrypts the stream as it goes on: the steps.
                 CreateAndWalk(client, start, pt);
+                // The season of the world entry, to a client that reads it (the keys of 1.26.4 don't tell the patch:
+                //  not to a client of those keys that didn't report its version).
+                CHECK((client.CountSent(0xBC) != 0) == (dwVersion >= kdwSeasonSound));
                 CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
             }
             CHECK(CObjBase::sm_iCount == uiObjs);
@@ -190,6 +197,7 @@ TEST_SUITE("Fixture encrypted login")
                 CHECK(client.GetNetState()->getCryptVersion() == dwVersion);
                 CreateAndWalk(client, start, pt);
                 CHECK(!client.WasVersionRequested());
+                CHECK(client.CountSent(0xBC) == 0);     // Of 2 bytes for 1.26.4 (kdwSeasonSound), none for 1.25.
                 CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
             }
             CHECK(CObjBase::sm_iCount == uiObjs);

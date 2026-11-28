@@ -3950,7 +3950,11 @@ PacketSeason::PacketSeason(const CClient* target, SEASON_TYPE season, bool playM
 
 bool PacketSeason::canSendTo(const CNetState* state) const
 {
-	return knowsPacketsAfterB9(state);
+	// The clients from 1.26.0 to 1.26.4b read 0xBC of 2 bytes, the season alone, and their handler ignores it
+	// (client_1.26.0.exe at 0x00411c50, 1.26.4 at 0x00401e80): 3 bytes from 1.26.4i. The keys of 1.26.4 don't tell its
+	// patch: the version the client reported, if any. An unknown version gets it, as before.
+	const dword dwVersion = state->getReportedVersion() ? state->getReportedVersion() : state->getCryptVersion();
+	return (dwVersion == 0) || (dwVersion >= MINCLIVER_SEASONSOUND);
 }
 
 

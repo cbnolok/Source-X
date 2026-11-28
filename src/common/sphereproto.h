@@ -729,6 +729,7 @@ enum RACE_TYPE		// character race, used in new character creation (0x8D) and sta
 #define MAXCLIVER_REVERSEIP			 4000000	// maximum client to reverse IP in 0xA8 packet
 #define MINCLIVER_CREATEHUES		 1260000	// minimum client to send the shirt and pants hues in 0x00 packet (100 bytes before)
 #define MINCLIVER_AFTERB9			 1260000	// minimum client to receive the packets after 0xB9 (0xBC, 0xBF): the end of the table of 1.25
+#define MINCLIVER_SEASONSOUND		 1260409	// minimum client to receive 0xBC of 3 bytes, with the sound (1.26.4i): 2 before, ignored
 #define MINCLIVER_CUSTOMMULTI		 4000000	// minimum client to receive custom multi packets
 #define MINCLIVER_SPELLBOOK			 4000000	// minimum client to receive 0xBF.0x1B packet (4.0.0a)
 #define MINCLIVER_DAMAGE			 4000000	// minimum client to receive 0xBF.0x22 packet
