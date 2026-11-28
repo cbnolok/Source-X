@@ -4,6 +4,7 @@
 //#include "CException.h" // included in the precompiled header
 #include "CLog.h"
 #include "CUOInstall.h"
+#include "CUOMultiSource.h"
 #include <sstream>
 
 #define MAP_MAX_SUPPORTED_INDEX 6
@@ -12,12 +13,33 @@
 //////////////////////////////////////////////////////////////////
 // -CUOInstall
 
-CUOInstall::CUOInstall()
+CUOInstall::CUOInstall() :
+	m_pMultiSource(std::make_unique<CUOMultiSource>())
 {
 	memset(m_FileFormat, 0, sizeof(m_FileFormat));
 	memset(m_IsMapUopFormat, 0, sizeof(m_IsMapUopFormat));
 	memset(m_UopMapAddress, 0, sizeof(m_UopMapAddress));
 };
+
+CUOInstall::~CUOInstall() = default;
+
+const CUOMultiSource& CUOInstall::GetMultiSource() const noexcept
+{
+	return *m_pMultiSource;
+}
+
+bool CUOInstall::OpenMultiCollection()
+{
+	ADDTOCALLSTACK("CUOInstall::OpenMultiCollection");
+	// MultiCollection.uop: the multis of the newer clients, which leave multi.mul stale (the 2026 Classic Client ships
+	//  the multi.mul of 2024). It's looked for where the other files are.
+	CSFile fileProbe;
+	if (!OpenFile(fileProbe, "MultiCollection.uop", OF_READ | OF_SHARE_DENY_WRITE))
+		return false;
+	const CSString sPath(fileProbe.GetFilePath());
+	fileProbe.Close();
+	return m_pMultiSource->OpenMultiCollection(sPath.GetBuffer());
+}
 
 CSString CUOInstall::GetFullExePath( lpctstr pszName ) const
 {
@@ -111,8 +133,10 @@ void CUOInstall::DetectMulVersions()
 	// we can't use multi.mul length because it varies and multi.idx is always 98184 bytes, the best option
 	// so far seems to be to check the size of the first entry to see if its length is divisible by the new
 	// format length (risky if the first entry is custom and happens to be be divisible by both lengths)
+	// (multi.idx can be missing when the client has MultiCollection.uop.)
 	CUOIndexRec index;
-	if (ReadMulIndex( VERFILE_MULTIIDX, VERFILE_MULTI, 0x00, index) && (index.GetBlockLength() % sizeof(CUOMultiItemRec_HS)) == 0)
+	if (m_File[VERFILE_MULTIIDX].IsFileOpen() &&
+		ReadMulIndex( VERFILE_MULTIIDX, VERFILE_MULTI, 0x00, index) && (index.GetBlockLength() % sizeof(CUOMultiItemRec_HS)) == 0)
 		m_FileFormat[VERFILE_MULTIIDX] = VERFORMAT_HIGHSEAS;
 }
 
@@ -229,6 +253,10 @@ VERFILE_TYPE CUOInstall::OpenFiles( ullong ullMask )
 	// Now open all the required files.
 	// RETURN: VERFILE_QTY = all open success.
 
+	const bool fMultis = (ullMask & ((1ull << VERFILE_MULTIIDX) | (1ull << VERFILE_MULTI))) != 0;
+	if (fMultis)
+		OpenMultiCollection();
+
     int i;
 	for ( i = 0; i < VERFILE_QTY; ++i )
 	{
@@ -247,6 +275,12 @@ VERFILE_TYPE CUOInstall::OpenFiles( ullong ullMask )
 					switch ( i )
 					{
 						case VERFILE_VERDATA:
+							break;
+
+						case VERFILE_MULTIIDX:
+						case VERFILE_MULTI:
+							// Not needed with MultiCollection.uop.
+							fFileLoaded = m_pMultiSource->IsMultiCollectionOpen();
 							break;
 
 						default:
@@ -447,6 +481,20 @@ VERFILE_TYPE CUOInstall::OpenFiles( ullong ullMask )
 
 	DetectMulVersions();
 
+	if (fMultis)
+	{
+		if (m_File[VERFILE_MULTIIDX].IsFileOpen() && m_File[VERFILE_MULTI].IsFileOpen())
+		{
+			m_pMultiSource->OpenMul(m_File[VERFILE_MULTIIDX].GetFilePath(), m_File[VERFILE_MULTI].GetFilePath(),
+				m_FileFormat[VERFILE_MULTIIDX]);
+		}
+		if (m_pMultiSource->IsMultiCollectionOpen())
+		{
+			g_Log.Event(LOGM_INIT, "MultiCollection.uop: %u multis%s.\n", (uint)m_pMultiSource->GetMultiCollectionCount(),
+				m_pMultiSource->IsMulOpen() ? ", read when multi.mul lacks them" : "");
+		}
+	}
+
     // --
 
 	g_MapList.Init();
@@ -500,6 +548,8 @@ VERFILE_TYPE CUOInstall::OpenFiles( ullong ullMask )
 void CUOInstall::CloseFiles()
 {
 	ADDTOCALLSTACK("CUOInstall::CloseFiles");
+	m_pMultiSource->Close();
+
 	int i;
 
 	for ( i = 0; i < VERFILE_QTY; ++i )

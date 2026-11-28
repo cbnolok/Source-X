@@ -13,6 +13,9 @@
 #include "../game/uo_files/CUOMobtypes.h"
 #include "sphere_library/CSFile.h"
 #include "CSVFile.h"
+#include <memory>
+
+class CUOMultiSource;
 
 
 ////////////////////////////////////////////////////////
@@ -55,6 +58,9 @@ public:
 
     CUOMobTypes m_mobtypes;
 
+private:
+	std::unique_ptr<CUOMultiSource> m_pMultiSource;	// multi.idx/multi.mul and MultiCollection.uop, read by uofiles.
+
 public:
 	CSString GetFullExePath( lpctstr pszName = nullptr ) const;
 	CSString GetFullCDPath( lpctstr pszName = nullptr ) const;
@@ -80,8 +86,14 @@ public:
 	bool ReadMulIndex(CSFile &file, dword id, CUOIndexRec &Index);
 	bool ReadMulData(CSFile &file, const CUOIndexRec &Index, void * pData);
 
+	const CUOMultiSource& GetMultiSource() const noexcept;
+
+private:
+	bool OpenMultiCollection();
+
 public:
 	CUOInstall();
+	~CUOInstall();
 
     CUOInstall(const CUOInstall& copy) = delete;
     CUOInstall& operator=(const CUOInstall& other) = delete;

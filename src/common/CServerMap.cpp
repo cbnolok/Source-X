@@ -4,6 +4,7 @@
 
 //#include "CException.h" // included in the precompiled header
 #include "CUOInstall.h"
+#include "CUOMultiSource.h"
 #include "CServerMap.h"
 #include "../game/uo_files/CUOItemInfo.h"
 #include "../game/uo_files/CUOMultiItemRec.h"
@@ -625,6 +626,21 @@ size_t CUOMulti::Load(MULTI_TYPE id)
 	m_id = id;
 
 	CUOIndexRec Index;
+	const CUOMultiSource& source = g_Install.GetMultiSource();
+	const uofiles::MulIndexEntry* pMulEntry = source.GetMulIndexEntry(id);
+	const bool fVerData = g_VerData.FindVerDataBlock(VERFILE_MULTI, id, Index) ||
+		(pMulEntry && pMulEntry->has_data() && (pMulEntry->length & 0x80000000));
+	if (!fVerData)
+	{
+		// multi.mul, or MultiCollection.uop for the multis that multi.mul lacks.
+		const CUOMultiSource::Result result = source.Read(id, &m_pItems, &m_iItemQty);
+		if ((result.source == CUOMultiSource::Source::None) || result.fFailed)
+			return 0;
+		HitCacheTime();
+		return m_iItemQty;
+	}
+
+	// A patch in verdata.mul (or a multi.idx entry marked as one, read from verdata.mul too).
 	if (!g_Install.ReadMulIndex(VERFILE_MULTIIDX, VERFILE_MULTI, id, Index))
 		return 0;
 

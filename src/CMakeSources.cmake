@@ -170,6 +170,7 @@ set(common_S
     src/common/CTextConsole.cpp
     src/common/CUOClientVersion.cpp
     src/common/CUOInstall.cpp
+    src/common/CUOMultiSource.cpp
     src/common/CVarDefMap.cpp
     src/common/ListDefContMap.cpp
 )
@@ -200,6 +201,7 @@ set(common_H
     src/common/CTextConsole.h
     src/common/CUOClientVersion.h
     src/common/CUOInstall.h
+    src/common/CUOMultiSource.h
     src/common/CVarDefMap.h
     src/common/datatypes.h
     src/common/ListDefContMap.h
