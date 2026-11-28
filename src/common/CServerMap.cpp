@@ -495,25 +495,10 @@ void CServerMapBlock::Load( int bx, int by )
 		}
 		else
 		{
-			CSFile * pFile = &(g_Install.m_Maps[iMapNumber]);
-			ASSERT(pFile != nullptr);
-			ASSERT(pFile->IsFileOpen());
-
-			// determine the location in the file where the data needs to be read from
-			CUOIndexRec index;
-			index.SetupIndex(uiBlockIndex * sizeof(CUOMapBlock), sizeof(CUOMapBlock));
-
-			dword fileOffset = index.GetFileOffset();
-
-			// seek to position in file
-			if ( (uint)pFile->Seek( fileOffset, SEEK_SET ) != fileOffset )
-			{
-				memset( &m_Terrain, 0, sizeof(m_Terrain));
-				throw CSError(LOGL_CRIT, CSFile::GetLastError(), "CServerMapBlock: Seek Ver");
-			}
-
-			// read terrain data
-			if ( pFile->Read( &m_Terrain, sizeof(CUOMapBlock)) <= 0 )
+			// mapX.mul
+			const CSFile & file = g_Install.m_Maps[iMapNumber];
+			ASSERT(file.IsFileOpen());
+			if ( !ReadMapMulBlock(file, uiBlockIndex, m_Terrain) )
 			{
 				memset( &m_Terrain, 0, sizeof( m_Terrain ));
 				throw CSError(LOGL_CRIT, CSFile::GetLastError(), "CServerMapBlock: Read");
@@ -720,9 +705,10 @@ void CServerMapDiffCollection::LoadMapDiffs()
 				if (iLength <= 0)
 					continue;
 				dword dwLength = (dword)iLength;
-				dword dwOffset = 0, dwRead = 0;
+				dword dwRead = 0;
+				ullong uiOffset = 0;	// 64-bit: 11 million blocks reach 2 GB.
 
-				for ( ; dwRead < dwLength; dwOffset += sizeof(CUOMapBlock) )
+				for ( ; dwRead < dwLength; uiOffset += sizeof(CUOMapBlock) )
 				{
 					dword dwBlockId = 0;
 					dwRead += (dword)pFileMapdifl->Read( &dwBlockId, sizeof(dwBlockId) );
@@ -732,15 +718,9 @@ void CServerMapDiffCollection::LoadMapDiffs()
 						delete pMapDiffBlock->m_pTerrainBlock;
 
 					CUOMapBlock * pTerrain = new CUOMapBlock();
-					if ( (uint)pFileMapdif->Seek( dwOffset ) != dwOffset )
+					if ( !pFileMapdif->ReadAt( uiOffset, pTerrain, sizeof(CUOMapBlock) ) )
 					{
-						g_Log.EventError("Reading mapdif%d.mul FAILED.\n", map);
-						delete pTerrain;
-						break;
-					}
-					else if ( (uint)pFileMapdif->Read( pTerrain, sizeof(CUOMapBlock) ) != sizeof(CUOMapBlock) )
-					{
-						g_Log.EventError("Reading mapdif%d.mul FAILED. [index=%" PRIu32 " offset=%" PRIu32 "]\n", map, dwBlockId, dwOffset);
+						g_Log.EventError("Reading mapdif%d.mul FAILED. [index=%" PRIu32 " offset=%llu]\n", map, dwBlockId, uiOffset);
 						delete pTerrain;
 						break;
 					}
@@ -770,9 +750,10 @@ void CServerMapDiffCollection::LoadMapDiffs()
 			if (iLength <= 0)
 				continue;
 			dword dwLength = (dword)iLength;
-			dword dwOffset = 0, dwRead = 0;
+			dword dwRead = 0;
+			ullong uiOffset = 0;	// 64-bit, as for mapdif.
 
-			for ( ; dwRead < dwLength; dwOffset += sizeof(CUOIndexRec) )
+			for ( ; dwRead < dwLength; uiOffset += sizeof(CUOIndexRec) )
 			{
 				dword dwBlockId = 0;
 				dwRead += (dword)pFileStadifl->Read( &dwBlockId, sizeof(dwBlockId) );
@@ -784,16 +765,10 @@ void CServerMapDiffCollection::LoadMapDiffs()
 				pMapDiffBlock->m_iStaticsCount = 0;
 				pMapDiffBlock->m_pStaticsBlock = nullptr;
 
-				if ( (uint)pFileStadifi->Seek( dwOffset ) != dwOffset )
-				{
-					g_Log.EventError("Reading stadifi%d.mul FAILED.\n", map);
-					break;
-				}
-
 				CUOIndexRec index;
-				if ( pFileStadifi->Read( &index, sizeof(CUOIndexRec)) != sizeof(CUOIndexRec) )
+				if ( !pFileStadifi->ReadAt( uiOffset, &index, sizeof(CUOIndexRec) ) )
 				{
-					g_Log.EventError("Reading stadifi%d.mul FAILED. [index=%u offset=%u]\n", map, dwBlockId, dwOffset);
+					g_Log.EventError("Reading stadifi%d.mul FAILED. [index=%u offset=%llu]\n", map, dwBlockId, uiOffset);
 					break;
 				}
 				else if ( !index.HasData() ) // This happens if the block has been intentionally patched to remove statics
@@ -802,7 +777,7 @@ void CServerMapDiffCollection::LoadMapDiffs()
 				}
 				else if ((index.GetBlockLength() % sizeof(CUOStaticItemRec)) != 0) // Make sure that the statics block length is valid
 				{
-					g_Log.EventError("Reading stadifi%d.mul FAILED. [index=%u offset=%u length=%u]\n", map, dwBlockId, dwOffset, index.GetBlockLength());
+					g_Log.EventError("Reading stadifi%d.mul FAILED. [index=%u offset=%llu length=%u]\n", map, dwBlockId, uiOffset, index.GetBlockLength());
 					break;
 				}
 
@@ -815,7 +790,7 @@ void CServerMapDiffCollection::LoadMapDiffs()
 					pMapDiffBlock->m_iStaticsCount = 0;
 					delete[] pMapDiffBlock->m_pStaticsBlock;
 					pMapDiffBlock->m_pStaticsBlock = nullptr;
-					g_Log.EventError("Reading stadif%d.mul FAILED. [index=%u offset=%u]\n", map, dwBlockId, dwOffset);
+					g_Log.EventError("Reading stadif%d.mul FAILED. [index=%u offset=%llu]\n", map, dwBlockId, uiOffset);
 					break;
 				}
 			}

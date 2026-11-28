@@ -12,6 +12,10 @@
 #include "uofiles_macros.h"
 #include "CUOTiledata.h"
 
+// The records are read whole from the file.
+static_assert(sizeof(CUOTerrainTypeRec) == 26 && sizeof(CUOTerrainTypeRec_HS) == 30, "tiledata.mul terrain records");
+static_assert(sizeof(CUOItemTypeRec) == 37 && sizeof(CUOItemTypeRec_HS) == 41, "tiledata.mul item records");
+
 
 static ITEMID_TYPE GetMaxTiledataItem()
 {
@@ -56,7 +60,7 @@ void CUOTiledata::Load()
     g_Log.Event(LOGM_INIT, "Caching tiledata.mul...\n");
 
     VERFILE_TYPE filedata;
-    dword offset;
+    ullong offset;  // 64-bit: a verdata.mul offset near 4 GB plus the record's.
     CUOIndexRec Index;
     VERFILE_FORMAT format;
 
@@ -71,7 +75,7 @@ void CUOTiledata::Load()
         {
             filedata = VERFILE_VERDATA;
             format = VERFORMAT_ORIGINAL;
-            offset = Index.GetFileOffset() + 4 + (sizeof(CUOTerrainTypeRec)*(id%UOTILE_BLOCK_QTY));
+            offset = (ullong)Index.GetFileOffset() + 4 + (sizeof(CUOTerrainTypeRec)*(id%UOTILE_BLOCK_QTY));
             ASSERT( Index.GetBlockLength() >= sizeof( CUOTerrainTypeRec ));
         }
         else
@@ -92,15 +96,10 @@ void CUOTiledata::Load()
             }
         }
 
-        if ( (uint)g_Install.m_File[filedata].Seek( offset, SEEK_SET ) != offset )
-        {
-            throw CSError(LOGL_CRIT, CSFile::GetLastError(), "CUOTiledata.Item.ReadInfo: TileData Seek");
-        }
-
         switch (format)
         {
             case VERFORMAT_HIGHSEAS: // high seas format (CUOTerrainTypeRec_HS)
-                if ( g_Install.m_File[filedata].Read(static_cast <CUOTerrainTypeRec_HS *>(&(_tiledataTerrainEntries[id])), sizeof(CUOTerrainTypeRec_HS)) <= 0 )
+                if ( !g_Install.m_File[filedata].ReadAt(offset, static_cast <CUOTerrainTypeRec_HS *>(&(_tiledataTerrainEntries[id])), sizeof(CUOTerrainTypeRec_HS)) )
                     throw CSError(LOGL_CRIT, CSFile::GetLastError(), "CUOTiledata.Item.ReadInfo: TileData Read");
                 break;
 
@@ -108,7 +107,7 @@ void CUOTiledata::Load()
             default:
             {
                 CUOTerrainTypeRec record;
-                if ( g_Install.m_File[filedata].Read(static_cast <CUOTerrainTypeRec *>(&record), sizeof(CUOTerrainTypeRec)) <= 0 )
+                if ( !g_Install.m_File[filedata].ReadAt(offset, static_cast <CUOTerrainTypeRec *>(&record), sizeof(CUOTerrainTypeRec)) )
                     throw CSError(LOGL_CRIT, CSFile::GetLastError(), "CUOTiledata.Item.ReadInfo: TileData Read");
 
                 CUOTerrainTypeRec_HS* cachedEntry = &_tiledataTerrainEntries[id];
@@ -133,7 +132,7 @@ void CUOTiledata::Load()
         {
             filedata = VERFILE_VERDATA;
             format = VERFORMAT_ORIGINAL;
-            offset = Index.GetFileOffset() + 4 + (sizeof(CUOItemTypeRec) * (id % UOTILE_BLOCK_QTY));
+            offset = (ullong)Index.GetFileOffset() + 4 + (sizeof(CUOItemTypeRec) * (id % UOTILE_BLOCK_QTY));
             ASSERT( Index.GetBlockLength() >= sizeof(CUOItemTypeRec) );
         }
         else
@@ -153,15 +152,10 @@ void CUOTiledata::Load()
             }
         }
 
-        if ( (uint)g_Install.m_File[filedata].Seek( offset, SEEK_SET ) != offset )
-        {
-            throw CSError(LOGL_CRIT, CSFile::GetLastError(), "CUOTiledata.Item.Load: TileData Seek");
-        }
-
         switch (format)
         {
             case VERFORMAT_HIGHSEAS: // high seas format (CUOItemTypeRec_HS)
-                if ( g_Install.m_File[filedata].Read( static_cast<CUOItemTypeRec_HS*>(&(_tiledataItemEntries[id])), sizeof(CUOItemTypeRec_HS)) <= 0 )
+                if ( !g_Install.m_File[filedata].ReadAt(offset, static_cast<CUOItemTypeRec_HS*>(&(_tiledataItemEntries[id])), sizeof(CUOItemTypeRec_HS)) )
                     throw CSError(LOGL_CRIT, CSFile::GetLastError(), "CUOTiledata.Item.Load: TileData Read");
                 break;
 
@@ -169,7 +163,7 @@ void CUOTiledata::Load()
             default:
             {
                 CUOItemTypeRec record;
-                if ( g_Install.m_File[filedata].Read( static_cast <CUOItemTypeRec *>(&record), sizeof(CUOItemTypeRec)) <= 0 )
+                if ( !g_Install.m_File[filedata].ReadAt(offset, static_cast <CUOItemTypeRec *>(&record), sizeof(CUOItemTypeRec)) )
                     throw CSError(LOGL_CRIT, CSFile::GetLastError(), "CUOTiledata.Item.Load: TileData Read");
 
                 CUOItemTypeRec_HS* cachedEntry = &_tiledataItemEntries[id];

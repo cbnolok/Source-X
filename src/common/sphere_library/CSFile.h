@@ -132,6 +132,15 @@ public:    virtual int GetPosition() const;
 	*/
 	virtual int Read( void * pData, int iLength ) const;
 	/**
+	* @brief Reads exactly uiLength bytes at a 64-bit offset, in one call under the file's lock.
+	*  For the binary files that CSFile reads itself, not CSFileText ones. It leaves the position indicator unspecified.
+	* @param uiOffset offset of the first byte to read, from the beginning of the file.
+	* @param pData buffer where store the read data.
+	* @param uiLength count of bytes to read.
+	* @return true if all the bytes were read, false on an error or when the file ends before them.
+	*/
+	bool ReadAt( ullong uiOffset, void * pData, size_t uiLength ) const;
+	/**
 	* @brief Set the position indicator.
 	* @param iOffset position to set.
 	* @param iOrigin origin (current position or init of the file).

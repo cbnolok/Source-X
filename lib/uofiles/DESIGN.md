@@ -259,7 +259,8 @@ ini, so that a smaller file is logged at start-up instead of failing at the firs
 
 ### Step 2. Map terrain from `mapN.mul`
 
-- Moves: the seek and read of `CServerMapBlock::Load` for MUL maps.
+- Moves: `ReadMapMulBlock` (`CUOInstall.cpp`), the read of `CServerMapBlock::Load` for MUL maps: one exact
+  positioned read at a 64-bit offset since the fix of section 7, item 7.
 - API: `MapMulFile` with the same `read_block`/`block_count`, and a `MapTerrain` that holds one of the two, so
   that `CServerMapBlock::Load` has a single call. `mapN.mul` stays first when both exist, as today.
 
@@ -384,9 +385,17 @@ otherwise.
 6. **More than 256 map chunks.** The old parser writes `m_UopMapAddress[index][x]` for every matching
    `x < declared count`, so a package with more than 256 chunks writes into the next map's row. Repro: a
    hand-made map package with 257 chunks. Fixed: the table is gone, and `MapUopFile` reads any number of chunks.
-7. **32-bit offsets.** `CServerMapBlock::Load` keeps the block offset in a `dword`, the old UOP parser sought with
-   `(int)` (gone with it), and `ReadMulIndex` computes `(int)(id * 12)`. A file over 2 GB would be misread. The real files are far
-   from that (map0 is about 90 MB).
+7. **32-bit offsets.** `CServerMapBlock::Load` kept the block offset in a `dword`, the old UOP parser sought with
+   `(int)` (gone with it), `ReadMulIndex` computed `(int)(id * 12)`, and `ReadMulData`, the map diff readers
+   (`LoadMapDiffs`) and `CUOTiledata::Load` passed their `dword` offsets to `CSFile::Seek`, which takes an `int`.
+   An entry, a record or a block past 2 GB in its file was not read, and a map block past 4 GB was read at its
+   offset modulo 4 GB. The real files are far from that (map0 is about 90 MB). The terrain and tiledata reads
+   also took a short read: a block cut by the end of the file was read in part, the rest left as it was.
+   Repro: a sparse map file with a block at 4 GB, read as the block at 16 MB. Fixed (fix/file-offsets):
+   `CSFile::ReadAt`, an exact read at a 64-bit offset (`pread`, or `SetFilePointerEx` and `ReadFile`, under the
+   file's lock), for all of them. Still 32-bit: `CSFile::GetLength`, `Seek` and `GetPosition` return an `int`
+   (`GetLength` is 0 for a file over 2 GB). The map size detection by file length and the map diff list
+   lengths use it, and the script `FILE` object.
 8. **Base 10 falls into base 16 in `cstr_to_num`** (`sphere_library/sstring.cpp`, used by `Str_ToU`, `Str_ToI` and
    the script parser). `case 10:` has no `break`: the decimal loop stops at the first character that is not a
    digit, and the hex loop goes on from there with the same accumulator. `Str_ToU("12a", 10)` is 202,

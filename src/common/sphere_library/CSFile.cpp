@@ -1,12 +1,15 @@
 #include "../../sphere/threads.h"
 #include "../CLog.h"
 #include "CSFile.h"
+#include <algorithm>
+#include <limits>
 #ifdef _WIN32
     #include <io.h> 	// findfirst
 #else
 	#include <errno.h>	// errno
 	#include <sys/types.h>
 	#include <sys/stat.h>
+	#include <unistd.h>	// pread
 #endif
 
 // CSFile:: Constructors, Destructor, Assign operator.
@@ -284,6 +287,63 @@ int CSFile::Read( void * pData, int iLength ) const
         return 0;
     }
     return (int)ret;
+}
+
+bool CSFile::ReadAt( ullong uiOffset, void * pData, size_t uiLength ) const
+{
+    ADDTOCALLSTACK("CSFile::ReadAt");
+    MT_UNIQUE_LOCK_SET(this);
+    if ( _fileDescriptor == _kInvalidFD )
+    {
+        _NotifyIOError("CFile::ReadAt");
+        return false;
+    }
+
+    // At most 1 GB per system call: ReadFile takes a 32-bit length.
+    constexpr size_t kMaxChunk = 0x40000000;
+    byte * pBytes = static_cast<byte *>(pData);
+#ifdef _WIN32
+    while ( uiLength > 0 )
+    {
+        // The offset in an OVERLAPPED: one positioned read, which moves the position indicator too.
+        OVERLAPPED position{};
+        position.Offset = (DWORD)(uiOffset & 0xFFFFFFFFu);
+        position.OffsetHigh = (DWORD)(uiOffset >> 32u);
+        DWORD dwRead = 0;
+        if ( !::ReadFile( _fileDescriptor, pBytes, (DWORD)std::min(uiLength, kMaxChunk), &dwRead, &position ) )
+        {
+            if ( ::GetLastError() != ERROR_HANDLE_EOF )
+                _NotifyIOError("CFile::ReadAt");
+            return false;
+        }
+        if ( dwRead == 0 )
+            return false;   // The file ends before.
+        pBytes += dwRead;
+        uiLength -= dwRead;
+        uiOffset += dwRead;
+    }
+#else
+    if ( uiOffset > (ullong)std::numeric_limits<off_t>::max() )
+        return false;
+    off_t position = (off_t)uiOffset;
+    while ( uiLength > 0 )
+    {
+        const ssize_t iRead = ::pread( _fileDescriptor, pBytes, std::min(uiLength, kMaxChunk), position );
+        if ( iRead < 0 )
+        {
+            if ( errno == EINTR )
+                continue;
+            _NotifyIOError("CFile::ReadAt");
+            return false;
+        }
+        if ( iRead == 0 )
+            return false;   // The file ends before.
+        pBytes += iRead;
+        uiLength -= (size_t)iRead;
+        position += iRead;
+    }
+#endif
+    return true;
 }
 
 int CSFile::_Seek( int iOffset, int iOrigin )

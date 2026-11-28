@@ -35,6 +35,10 @@ std::unique_ptr<uofiles::MapUopFile> OpenMapUop(lpctstr ptcPath, int iMap);
 //  file, or (logged) when it can't be read.
 bool ReadMapUopBlock(const uofiles::MapUopFile& file, int iMap, uint uiBlockIndex, CUOMapBlock& block);
 
+// Reads the terrain block uiBlockIndex from a mapN.mul. False when the file ends before the whole block, or on an
+//  error (logged by the file).
+bool ReadMapMulBlock(const CSFile& file, uint uiBlockIndex, CUOMapBlock& block);
+
 extern struct CUOInstall
 {
 	// "Software\\Origin Worlds Online\\Ultima Online\\1.0"

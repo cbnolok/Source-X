@@ -68,6 +68,12 @@ bool ReadMapUopBlock(const uofiles::MapUopFile& file, int iMap, uint uiBlockInde
 	return false;
 }
 
+bool ReadMapMulBlock(const CSFile& file, uint uiBlockIndex, CUOMapBlock& block)
+{
+	// 64-bit: the blocks of a map up to 65535x65535 reach 13 GB.
+	return file.ReadAt((ullong)uiBlockIndex * sizeof(CUOMapBlock), &block, sizeof(block));
+}
+
 bool CUOInstall::OpenMultiCollection()
 {
 	ADDTOCALLSTACK("CUOInstall::OpenMultiCollection");
@@ -673,15 +679,13 @@ void CUOInstall::CloseFiles()
 	}
 }
 
+static_assert(sizeof(CUOIndexRec) == 12, "CUOIndexRec is the 12 bytes of an index entry");
+
 bool CUOInstall::ReadMulIndex(CSFile &file, dword id, CUOIndexRec &Index)
 {
 	ADDTOCALLSTACK("CUOInstall::ReadMulIndex");
-	int iOffset = (int)(id * sizeof(CUOIndexRec));
-
-	if ( file.Seek(iOffset, SEEK_SET) != iOffset )
-		return false;
-
-	if ( (uint)file.Read(static_cast<void *>(&Index), sizeof(CUOIndexRec)) != sizeof(CUOIndexRec) )
+	// 64-bit offsets: a dword offset in the file, or id * 12 bytes, may not fit an int.
+	if ( !file.ReadAt((ullong)id * sizeof(CUOIndexRec), &Index, sizeof(CUOIndexRec)) )
 		return false;
 
 	return Index.HasData();
@@ -690,14 +694,7 @@ bool CUOInstall::ReadMulIndex(CSFile &file, dword id, CUOIndexRec &Index)
 bool CUOInstall::ReadMulData(CSFile &file, const CUOIndexRec &Index, void * pData)
 {
 	ADDTOCALLSTACK("CUOInstall::ReadMulData");
-	if ( (uint)file.Seek(Index.GetFileOffset(), SEEK_SET) != Index.GetFileOffset() )
-		return false;
-
-	dword dwLength = Index.GetBlockLength();
-	if ( (uint)file.Read(pData, dwLength) != dwLength )
-		return false;
-
-	return true;
+	return file.ReadAt(Index.GetFileOffset(), pData, Index.GetBlockLength());
 }
 
 bool CUOInstall::ReadMulIndex(VERFILE_TYPE fileindex, VERFILE_TYPE filedata, dword id, CUOIndexRec & Index)
