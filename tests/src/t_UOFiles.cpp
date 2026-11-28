@@ -2,6 +2,7 @@
 #include <doctest/doctest.h>
 #include "../../src/common/CUOInstall.h"
 #include "../../src/common/CUOMultiSource.h"
+#include "../../src/game/uo_files/CUOMapBlock.h"
 #include "../../src/game/uo_files/CUOMultiItemRec.h"
 #include "test_files.h"     // lib/uofiles/tests: the byte building and the temporary files, no reader
 #include <algorithm>
@@ -16,31 +17,11 @@
 #include <ostream>
 #include <string>
 #include <vector>
+#include <uofiles/map.h>
 #include <uofiles/uop_hash.h>
 
 using uofiles_test::Bytes;
 using uofiles_test::TempFile;
-
-TEST_CASE("uofiles: uop_hash agrees with Sphere's HashFileName")
-{
-    // HashFileName (CUOInstall.cpp) is the hash Sphere matches the map UOP entries with: an implementation
-    //  independent of the library's. Every length from 0 to 40 covers the empty name, the tails of 1 to 12 bytes
-    //  and several 12-byte rounds.
-    std::string name;
-    for (int length = 0; length <= 40; ++length)
-    {
-        CAPTURE(name);
-        CHECK(uofiles::uop_hash(name) == HashFileName(CSString(name.c_str())));
-        name.push_back(static_cast<char>('a' + (length * 7) % 26));
-    }
-    for (const char* real_name : {"build/map0legacymul/00000000.dat", "build/map5legacymul/00000011.dat",
-                                  "build/multicollection/000126.bin", "build/multicollection/housing.bin",
-                                  "build/artlegacymul/00012345.tga", "build/gumpartlegacymul/00001234.tga"})
-    {
-        CAPTURE(real_name);
-        CHECK(uofiles::uop_hash(real_name) == HashFileName(CSString(real_name)));
-    }
-}
 
 namespace
 {
@@ -439,16 +420,141 @@ TEST_CASE("CUOMultiSource: load time of the multis of a real Classic Client, old
 namespace
 {
 
-// The table CUOInstall::m_UopMapAddress has for one map.
+// The table CUOInstall::m_UopMapAddress had for one map (removed 28-11-2026, with its MapAddress rows).
+struct MapAddress
+{
+	uint dwFirstBlock;
+	uint dwLastBlock;
+	int64 qwAdress;
+};
 struct MapAddressTable
 {
     MapAddress rows[MAP_SUPPORTED_QTY];
 };
 constexpr size_t kMapAddressRows = MAP_SUPPORTED_QTY;
 
-// The map UOP parser of CUOInstall::OpenFiles (still used for the packages other than version 5), copied as is but
-//  for the file and the table: the given ones instead of g_Install's. Its oracle role is limited to the packages it
-//  reads right, the ones without empty slots in their entry table.
+// The UOP name hash of CUOInstall.cpp (removed 28-11-2026), copied as is: the hash Sphere matched the map UOP
+//  entries with, an implementation independent of the library's.
+ullong OldFileNameH(CSString csFile)
+{
+	uint eax, ecx, edx, ebx, esi, edi;
+
+	eax = ecx = edx = 0;
+	ebx = edi = esi = (int32) csFile.GetLength() + 0xDEADBEEF;
+
+	int i = 0;
+
+	for ( ; i + 12 < csFile.GetLength(); i += 12 )
+	{
+		edi = (int32) ( ( csFile[ i + 7 ] << 24 ) | ( csFile[ i + 6 ] << 16 ) | ( csFile[ i + 5 ] << 8 ) | csFile[ i + 4 ] ) + edi;
+		esi = (int32) ( ( csFile[ i + 11 ] << 24 ) | ( csFile[ i + 10 ] << 16 ) | ( csFile[ i + 9 ] << 8 ) | csFile[ i + 8 ] ) + esi;
+		edx = (int32) ( ( csFile[ i + 3 ] << 24 ) | ( csFile[ i + 2 ] << 16 ) | ( csFile[ i + 1 ] << 8 ) | csFile[ i ] ) - esi;
+
+		edx = ( edx + ebx ) ^ ( esi >> 28 ) ^ ( esi << 4 );
+		esi += edi;
+		edi = ( edi - edx ) ^ ( edx >> 26 ) ^ ( edx << 6 );
+		edx += esi;
+		esi = ( esi - edi ) ^ ( edi >> 24 ) ^ ( edi << 8 );
+		edi += edx;
+		ebx = ( edx - esi ) ^ ( esi >> 16 ) ^ ( esi << 16 );
+		esi += edi;
+		edi = ( edi - ebx ) ^ ( ebx >> 13 ) ^ ( ebx << 19 );
+		ebx += esi;
+		esi = ( esi - edi ) ^ ( edi >> 28 ) ^ ( edi << 4 );
+		edi += ebx;
+	}
+
+	if ( csFile.GetLength() - i > 0 )
+	{
+		switch ( csFile.GetLength() - i )
+		{
+			case 12:
+				esi += (int32) csFile[ i + 11 ] << 24;
+				[[fallthrough]];
+			case 11:
+				esi += (int32) csFile[ i + 10 ] << 16;
+				[[fallthrough]];
+			case 10:
+				esi += (int32) csFile[ i + 9 ] << 8;
+				[[fallthrough]];
+			case 9:
+				esi += (int32) csFile[ i + 8 ];
+				[[fallthrough]];
+			case 8:
+				edi += (int32) csFile[ i + 7 ] << 24;
+				[[fallthrough]];
+			case 7:
+				edi += (int32) csFile[ i + 6 ] << 16;
+				[[fallthrough]];
+			case 6:
+				edi += (int32) csFile[ i + 5 ] << 8;
+				[[fallthrough]];
+			case 5:
+				edi += (int32) csFile[ i + 4 ];
+				[[fallthrough]];
+			case 4:
+				ebx += (int32) csFile[ i + 3 ] << 24;
+				[[fallthrough]];
+			case 3:
+				ebx += (int32) csFile[ i + 2 ] << 16;
+				[[fallthrough]];
+			case 2:
+				ebx += (int32) csFile[ i + 1 ] << 8;
+				[[fallthrough]];
+			case 1:
+				ebx += (int32) csFile[ i ];
+				break;
+		}
+
+		esi = ( esi ^ edi ) - ( ( edi >> 18 ) ^ ( edi << 14 ) );
+		ecx = ( esi ^ ebx ) - ( ( esi >> 21 ) ^ ( esi << 11 ) );
+		edi = ( edi ^ ecx ) - ( ( ecx >> 7 ) ^ ( ecx << 25 ) );
+		esi = ( esi ^ edi ) - ( ( edi >> 16 ) ^ ( edi << 16 ) );
+		edx = ( esi ^ ecx ) - ( ( esi >> 28 ) ^ ( esi << 4 ) );
+		edi = ( edi ^ edx ) - ( ( edx >> 18 ) ^ ( edx << 14 ) );
+		eax = ( esi ^ edi ) - ( ( edi >> 8 ) ^ ( edi << 24 ) );
+
+		return ( (int64) edi << 32 ) | eax;
+	}
+
+	return ( (int64) esi << 32 ) | eax;
+}
+
+// The hash of the name of chunk x of map m, by the old hash.
+std::uint64_t OldChunkH(int m, std::uint32_t x)
+{
+    char name[64];
+    snprintf(name, sizeof(name), "build/map%dlegacymul/%08u.dat", m, static_cast<unsigned>(x));
+    return OldFileNameH(CSString(name));
+}
+
+} // namespace
+
+TEST_CASE("uofiles: uop_hash agrees with the name hash Sphere had")
+{
+    // Every length from 0 to 40 covers the empty name, the tails of 1 to 12 bytes and several 12-byte rounds.
+    std::string name;
+    for (int length = 0; length <= 40; ++length)
+    {
+        CAPTURE(name);
+        CHECK(uofiles::uop_hash(name) == OldFileNameH(CSString(name.c_str())));
+        name.push_back(static_cast<char>('a' + (length * 7) % 26));
+    }
+    for (const char* real_name : {"build/map0legacymul/00000000.dat", "build/map5legacymul/00000011.dat",
+                                  "build/multicollection/000126.bin", "build/multicollection/housing.bin",
+                                  "build/artlegacymul/00012345.tga", "build/gumpartlegacymul/00001234.tga"})
+    {
+        CAPTURE(real_name);
+        CHECK(uofiles::uop_hash(real_name) == OldFileNameH(CSString(real_name)));
+    }
+}
+
+namespace
+{
+
+// The map UOP parser of CUOInstall::OpenFiles before the maps were read by uofiles (28-11-2026), copied as is but for
+//  the file and the table: the given ones instead of g_Install's. Its oracle role is limited to the packages it reads
+//  right, the ones without empty slots in their entry table and with at most 256 chunks.
 void OldMapUopAddresses(CSFile& file, int index, MapAddressTable& table)
 {
 	tchar verdata_str_buf[256];
@@ -493,7 +599,7 @@ void OldMapUopAddresses(CSFile& file, int index, MapAddressTable& table)
 			for (dword x = 0; x < dwLoop; ++x)
 			{
 				sprintf(verdata_str_buf, "build/map%dlegacymul/%.8u.dat", index, x);
-				if (HashFileName(verdata_str_buf) == qwHash)
+				if (OldFileNameH(verdata_str_buf) == qwHash)
 				{
 					pMapAddress.dwFirstBlock = x * 4096;
 					pMapAddress.dwLastBlock = (x * 4096) + (dwCompressedSize / 196) - 1;
@@ -505,6 +611,31 @@ void OldMapUopAddresses(CSFile& file, int index, MapAddressTable& table)
 
 		file.Seek((int)qwUOPPtr, SEEK_SET);
 	}
+}
+
+// CServerMapBlock::Load's read of a UOP map block before the maps were read by uofiles (28-11-2026): the linear scan
+//  of the chunk table, then a seek and a read of the CSFile. Copied as is but for the file, the table and the block
+//  given. A block that is in no row of the table is read at block * 196.
+bool OldUopBlockRead(CSFile& file, const MapAddressTable& table, uint uiBlockIndex, CUOMapBlock& block)
+{
+	CUOIndexRec index;
+	index.SetupIndex(uiBlockIndex * sizeof(CUOMapBlock), sizeof(CUOMapBlock));
+
+	dword fileOffset = index.GetFileOffset();
+	for ( int i = 0; i < MAP_SUPPORTED_QTY; ++i )
+	{
+		MapAddress pMapAddress = table.rows[i];
+		if ((uiBlockIndex <= pMapAddress.dwLastBlock ) && (uiBlockIndex >= pMapAddress.dwFirstBlock ))
+		{
+			fileOffset = (dword)(pMapAddress.qwAdress + ((uiBlockIndex - pMapAddress.dwFirstBlock)*196LL));
+			break;
+		}
+	}
+	if ( (uint)file.Seek( fileOffset, SEEK_SET ) != fileOffset )
+		return false;
+	if ( file.Read( &block, sizeof(CUOMapBlock)) <= 0 )
+		return false;
+	return true;
 }
 
 std::uint32_t U32At(const std::vector<std::uint8_t>& bytes, std::uint64_t pos)
@@ -521,8 +652,8 @@ std::uint64_t U64At(const std::vector<std::uint8_t>& bytes, std::uint64_t pos)
 }
 
 // The expected table of a real package, from its bytes read whole and the format (uofiles/uop_package.h): every used
-//  slot of every block of the entry table, matched by Sphere's HashFileName to the chunk names 0 to the declared
-//  count - 1. Counts the used slots, and the empty slots before the last used one.
+//  slot of every block of the entry table, matched by the old hash to the chunk names 0 to the declared count - 1.
+//  Counts the used slots, and the empty slots before the last used one.
 MapAddressTable ScanMapUopAddresses(const std::string& path, int index, uint& uiUsedSlots, uint& uiEmptySlotsBetween)
 {
     MapAddressTable table{};
@@ -532,11 +663,7 @@ MapAddressTable ScanMapUopAddresses(const std::string& path, int index, uint& ui
     const std::uint32_t uiDeclared = U32At(bytes, 24);
     std::vector<std::uint64_t> hashes(uiDeclared);
     for (std::uint32_t x = 0; x < uiDeclared; ++x)
-    {
-        char name[64];
-        snprintf(name, sizeof(name), "build/map%dlegacymul/%08u.dat", index, static_cast<unsigned>(x));
-        hashes[x] = HashFileName(CSString(name));
-    }
+        hashes[x] = OldChunkH(index, x);
     uiUsedSlots = 0;
     uiEmptySlotsBetween = 0;
     uint uiEmptySeen = 0;
@@ -586,12 +713,38 @@ std::string RowText(const MapAddress& a)
            std::to_string(a.qwAdress) + "}";
 }
 
-// A chunk of a hand-made map package: blocks of 196 bytes, the hash of its name given.
-uofiles_test::UopSlot MapChunkSlot(std::uint64_t hash, std::uint32_t uiBlocks)
+// The row of chunk x of an open map package: its blocks and the offset of its first one, empty when it has none.
+MapAddress RowOf(const uofiles::MapUopFile& file, std::uint32_t x)
+{
+    MapAddress row{};
+    if (size_t{x} >= file.chunks().size())
+        return row;
+    std::uint64_t offset = 0;
+    REQUIRE(file.block_offset(x * 4096, offset));
+    row.dwFirstBlock = x * 4096;
+    row.dwLastBlock = x * 4096 + file.chunks()[x].block_count - 1;
+    row.qwAdress = static_cast<int64>(offset);
+    return row;
+}
+
+// A chunk of a hand-made map package: blocks of 196 bytes, the first 4 bytes of each its block number (as the map,
+//  chunk x of 4096 blocks), the other bytes 0x5A, the hash of its name given.
+std::vector<std::uint8_t> MapBlocks(std::uint32_t uiFirst, std::uint32_t uiBlocks)
+{
+    std::vector<std::uint8_t> bytes(size_t{uiBlocks} * 196, std::uint8_t{0x5A});
+    for (std::uint32_t b = 0; b < uiBlocks; ++b)
+    {
+        for (unsigned i = 0; i < 4; ++i)
+            bytes[size_t{b} * 196 + i] = static_cast<std::uint8_t>(((uiFirst + b) >> (8u * i)) & 0xFFu);
+    }
+    return bytes;
+}
+
+uofiles_test::UopSlot MapChunkSlot(int m, std::uint32_t x, std::uint32_t uiBlocks)
 {
     uofiles_test::UopSlot slot;
-    slot.hash = hash;
-    slot.stored.assign(size_t{uiBlocks} * 196, std::uint8_t{0x5A});
+    slot.hash = OldChunkH(m, x);
+    slot.stored = MapBlocks(x * 4096, uiBlocks);
     slot.size = uiBlocks * 196;
     return slot;
 }
@@ -603,104 +756,159 @@ uofiles_test::UopSlot EmptyMapSlot()
     return slot;
 }
 
-// The hashes of the chunk names, found in the entry tables of the real map0LegacyMUL.uop.
-constexpr std::uint64_t kMap0Chunk0 = 0xDBB7AFA433A3764Bull;     // build/map0legacymul/00000000.dat
-constexpr std::uint64_t kMap0Chunk1 = 0xAB25A3A10840B756ull;     // build/map0legacymul/00000001.dat
-constexpr std::uint64_t kMap0Chunk2 = 0xED50467774AF75E7ull;     // build/map0legacymul/00000002.dat
+std::uint32_t BlockNumber(const CUOMapBlock& block)
+{
+    std::uint8_t bytes[4];
+    memcpy(bytes, &block, sizeof(bytes));
+    return std::uint32_t{bytes[0]} | (std::uint32_t{bytes[1]} << 8u) | (std::uint32_t{bytes[2]} << 16u) |
+           (std::uint32_t{bytes[3]} << 24u);
+}
+
+// The path of mapNLegacyMUL.uop in the client of UOFILES_CC_DIR.
+std::string MapUopPath(int m)
+{
+    char name[32];
+    snprintf(name, sizeof(name), "map%dLegacyMUL.uop", m);
+    return uofiles_test::client_file("UOFILES_CC_DIR", name);
+}
 
 } // namespace
 
-TEST_CASE("ReadMapUopAddresses: a version 5 map package with empty slots in its entry table")
+TEST_CASE("OpenMapUop: version 4 and 5 map packages with empty slots in their entry table")
 {
     // Table blocks of 2 slots: [empty, chunk 2 (1 block)], [chunk 0 (2 blocks), empty], [chunk 1 (3 blocks)].
     //  Version 5: the data blocks follow the 512-byte header in slot order, each a 12-byte header and the payload:
-    //  chunk 2's payload at 524, chunk 0's at 524 + 196 + 12 = 732, chunk 1's at 732 + 392 + 12 = 1136.
-    TempFile file(uofiles_test::make_uop(5, {EmptyMapSlot(), MapChunkSlot(kMap0Chunk2, 1), MapChunkSlot(kMap0Chunk0, 2),
-                                             EmptyMapSlot(), MapChunkSlot(kMap0Chunk1, 3)}, 2));
-    MapAddressTable table{};
-    table.rows[7].qwAdress = 12345;      // cleared
-    REQUIRE(ReadMapUopAddresses(file.path().c_str(), 0, table.rows));
-    CHECK(table.rows[0].dwFirstBlock == 0);
-    CHECK(table.rows[0].dwLastBlock == 1);
-    CHECK(table.rows[0].qwAdress == 732);
-    CHECK(table.rows[1].dwFirstBlock == 4096);
-    CHECK(table.rows[1].dwLastBlock == 4098);
-    CHECK(table.rows[1].qwAdress == 1136);
-    CHECK(table.rows[2].dwFirstBlock == 8192);
-    CHECK(table.rows[2].dwLastBlock == 8192);
-    CHECK(table.rows[2].qwAdress == 524);
-    for (size_t x = 3; x < kMapAddressRows; ++x)
+    //  chunk 2's payload at 524, chunk 0's at 524 + 196 + 12 = 732, chunk 1's at 732 + 392 + 12 = 1136. Version 4 (the
+    //  2026 Classic Client's map0x): each table block followed by the data of its slots.
+    for (std::uint32_t uiVersion : {4u, 5u})
     {
-        CAPTURE(x);
-        CHECK(EmptyRow(table.rows[x]));
+        CAPTURE(uiVersion);
+        TempFile file(uofiles_test::make_uop(uiVersion, {EmptyMapSlot(), MapChunkSlot(0, 2, 1), MapChunkSlot(0, 0, 2),
+                                                         EmptyMapSlot(), MapChunkSlot(0, 1, 3)}, 2));
+        const std::unique_ptr<uofiles::MapUopFile> pMap = OpenMapUop(file.path().c_str(), 0);
+        REQUIRE(pMap);
+        REQUIRE(pMap->chunks().size() == 3);
+        if (uiVersion == 5)
+        {
+            CHECK(RowOf(*pMap, 0).qwAdress == 732);
+            CHECK(RowOf(*pMap, 1).qwAdress == 1136);
+            CHECK(RowOf(*pMap, 2).qwAdress == 524);
+        }
+        CUOMapBlock block{};
+        for (uint b : {0u, 1u, 4096u, 4098u, 8192u})
+        {
+            CAPTURE(b);
+            REQUIRE(ReadMapUopBlock(*pMap, 0, b, block));
+            CHECK(BlockNumber(block) == b);
+        }
+        CHECK_FALSE(ReadMapUopBlock(*pMap, 0, 2, block));        // past chunk 0's 2 blocks
+        CHECK_FALSE(ReadMapUopBlock(*pMap, 0, 8193, block));     // past the map
+
+        // Sphere's old parser counts the 3 entries down on the slots, the empty ones too: it stops at chunk 0 and
+        //  misses chunk 1, whose blocks the old block read then took at block * 196 (the bug the new reader fixes).
+        MapAddressTable tableOld{};
+        CSFile csFile;
+        REQUIRE(OpenCSFile(csFile, file.path()));
+        OldMapUopAddresses(csFile, 0, tableOld);
+        CHECK(SameRow(tableOld.rows[0], RowOf(*pMap, 0)));
+        CHECK(SameRow(tableOld.rows[2], RowOf(*pMap, 2)));
+        CHECK(EmptyRow(tableOld.rows[1]));
+        CUOMapBlock blockOld{};
+        CHECK_FALSE((OldUopBlockRead(csFile, tableOld, 4096, blockOld) && BlockNumber(blockOld) == 4096));
+
+        // Not the chunks of map 1: logged, no file.
+        CHECK_FALSE(OpenMapUop(file.path().c_str(), 1));
     }
-
-    // Sphere's parser counts the 3 entries down on the slots, the empty ones too: it stops at chunk 0 and misses
-    //  chunk 1, whose blocks CServerMap then reads at block * 196 (the repro of the bug the new reader fixes).
-    MapAddressTable tableOld{};
-    CSFile csFile;
-    REQUIRE(OpenCSFile(csFile, file.path()));
-    OldMapUopAddresses(csFile, 0, tableOld);
-    CHECK(SameRow(tableOld.rows[0], table.rows[0]));
-    CHECK(SameRow(tableOld.rows[2], table.rows[2]));
-    CHECK(EmptyRow(tableOld.rows[1]));
-
-    // Not the chunks of map 1: logged, false, the table untouched.
-    MapAddressTable other{};
-    other.rows[0].qwAdress = 99;
-    CHECK_FALSE(ReadMapUopAddresses(file.path().c_str(), 1, other.rows));
-    CHECK(other.rows[0].qwAdress == 99);
 }
 
-TEST_CASE("ReadMapUopAddresses: the same table as Sphere's parser on a package without empty slots")
+TEST_CASE("OpenMapUop: the same chunks as Sphere's old parser on a package without empty slots")
 {
     // The chunks in table order 1, 2, 0, in blocks of 2 slots.
-    TempFile file(uofiles_test::make_uop(5, {MapChunkSlot(kMap0Chunk1, 4), MapChunkSlot(kMap0Chunk2, 1),
-                                             MapChunkSlot(kMap0Chunk0, 4096)}, 2));
-    MapAddressTable tableNew{};
-    REQUIRE(ReadMapUopAddresses(file.path().c_str(), 0, tableNew.rows));
+    TempFile file(uofiles_test::make_uop(5, {MapChunkSlot(0, 1, 4), MapChunkSlot(0, 2, 1), MapChunkSlot(0, 0, 4096)}, 2));
+    const std::unique_ptr<uofiles::MapUopFile> pMap = OpenMapUop(file.path().c_str(), 0);
+    REQUIRE(pMap);
     MapAddressTable tableOld{};
     CSFile csFile;
     REQUIRE(OpenCSFile(csFile, file.path()));
     OldMapUopAddresses(csFile, 0, tableOld);
-    for (size_t x = 0; x < kMapAddressRows; ++x)
+    for (std::uint32_t x = 0; x < kMapAddressRows; ++x)
     {
         CAPTURE(x);
-        CHECK(SameRow(tableNew.rows[x], tableOld.rows[x]));
+        CHECK_MESSAGE(SameRow(RowOf(*pMap, x), tableOld.rows[x]), RowText(RowOf(*pMap, x)), " instead of ", RowText(tableOld.rows[x]));
     }
-    CHECK(tableNew.rows[0].dwLastBlock == 4095);
-    CHECK(tableNew.rows[1].dwLastBlock == 4099);
-    CHECK(tableNew.rows[2].dwLastBlock == 8192);
+    CUOMapBlock block{}, blockOld{};
+    for (uint b : {0u, 4095u, 4096u, 4099u, 8192u})
+    {
+        CAPTURE(b);
+        REQUIRE(ReadMapUopBlock(*pMap, 0, b, block));
+        REQUIRE(OldUopBlockRead(csFile, tableOld, b, blockOld));
+        CHECK(memcmp(&block, &blockOld, sizeof(block)) == 0);
+    }
 }
 
-TEST_CASE("ReadMapUopAddresses: the map packages of a real Classic Client")
+TEST_CASE("OpenMapUop: more chunks than the old table had rows, compressed chunks, a chunk that can't be decoded")
 {
-    // Gated by UOFILES_CC_DIR. Each table is checked against a scan of the package bytes (ScanMapUopAddresses), and
+    // 300 chunks of 1 block (the old parser wrote the rows past the 256 of its table: not run here); chunk 1 stored
+    //  with zlib, chunk 2 too, but its size field 1 block larger than what it inflates to.
+    std::vector<uofiles_test::UopSlot> slots;
+    for (std::uint32_t x = 0; x < 300; ++x)
+    {
+        uofiles_test::UopSlot slot = MapChunkSlot(3, x, 1);
+        if (x == 1 || x == 2)
+        {
+            slot.stored = uofiles_test::zlib_compress(slot.stored);
+            slot.compression = 1;
+            if (x == 2)
+                slot.size += 196;
+        }
+        slots.push_back(std::move(slot));
+    }
+    TempFile file(uofiles_test::make_uop(4, slots, 100));
+    const std::unique_ptr<uofiles::MapUopFile> pMap = OpenMapUop(file.path().c_str(), 3);
+    REQUIRE(pMap);
+    CHECK(pMap->chunks().size() == 300);
+    CUOMapBlock block{};
+    for (uint b : {0u, 4096u, 256u * 4096u, 299u * 4096u})
+    {
+        CAPTURE(b);
+        REQUIRE(ReadMapUopBlock(*pMap, 3, b, block));
+        CHECK(BlockNumber(block) == b);
+    }
+    CHECK_FALSE(ReadMapUopBlock(*pMap, 3, 2 * 4096, block));     // logged
+}
+
+TEST_CASE("OpenMapUop: the map packages of a real Classic Client")
+{
+    // Gated by UOFILES_CC_DIR. Each package's chunks are checked against a scan of its bytes (ScanMapUopAddresses), and
     //  Sphere's old parser against it: equal where it finds a chunk. It misses the last chunks of a table with empty
-    //  slots between the used ones.
+    //  slots between the used ones. A few blocks of each chunk are read: the bytes at the offsets of the scan. The
+    //  mapNx packages too, which Sphere doesn't read, but whose chunks are named as map N's: the 2026 client's map0x
+    //  is a version 4 package.
     if (uofiles_test::env("UOFILES_CC_DIR").empty())
         return;
     uint uiMaps = 0;
-    for (int m = 0; m < 6; ++m)
+    for (int iFile = 0; iFile < 12; ++iFile)
     {
-        const std::string path = uofiles_test::client_file("UOFILES_CC_DIR", ("map" + std::to_string(m) + "LegacyMUL.uop").c_str());
+        const int m = iFile / 2;
+        const std::string name = "map" + std::to_string(m) + ((iFile % 2 != 0) ? "x" : "") + "LegacyMUL.uop";
+        const std::string path = uofiles_test::client_file("UOFILES_CC_DIR", name.c_str());
         CSFile csFile;
         if (!OpenCSFile(csFile, path))
             continue;
         ++uiMaps;
-        CAPTURE(m);
+        CAPTURE(name);
         uint uiUsed = 0, uiEmptyBetween = 0;
         const MapAddressTable expected = ScanMapUopAddresses(path, m, uiUsed, uiEmptyBetween);
-        MapAddressTable tableNew{};
-        REQUIRE(ReadMapUopAddresses(path.c_str(), m, tableNew.rows));
+        const std::unique_ptr<uofiles::MapUopFile> pMap = OpenMapUop(path.c_str(), m);
+        REQUIRE(pMap);
         MapAddressTable tableOld{};
         OldMapUopAddresses(csFile, m, tableOld);
         uint uiChunks = 0, uiOldFound = 0;
         std::string sOldMissed;
-        for (size_t x = 0; x < kMapAddressRows; ++x)
+        for (std::uint32_t x = 0; x < kMapAddressRows; ++x)
         {
             CAPTURE(x);
-            CHECK_MESSAGE(SameRow(tableNew.rows[x], expected.rows[x]), RowText(tableNew.rows[x]), " instead of ", RowText(expected.rows[x]));
+            CHECK_MESSAGE(SameRow(RowOf(*pMap, x), expected.rows[x]), RowText(RowOf(*pMap, x)), " instead of ", RowText(expected.rows[x]));
             if (EmptyRow(expected.rows[x]))
                 continue;
             ++uiChunks;
@@ -711,52 +919,144 @@ TEST_CASE("ReadMapUopAddresses: the map packages of a real Classic Client")
                 CHECK(EmptyRow(tableOld.rows[x]));
                 sOldMissed += " " + std::to_string(x);
             }
+            const MapAddressTable onlyThisChunk = [&] { MapAddressTable t{}; t.rows[0] = expected.rows[x]; return t; }();
+            for (uint b : {expected.rows[x].dwFirstBlock, (expected.rows[x].dwFirstBlock + expected.rows[x].dwLastBlock) / 2, expected.rows[x].dwLastBlock})
+            {
+                CUOMapBlock block{}, blockExpected{};
+                REQUIRE(ReadMapUopBlock(*pMap, m, b, block));
+                REQUIRE(OldUopBlockRead(csFile, onlyThisChunk, b, blockExpected));
+                CHECK(memcmp(&block, &blockExpected, sizeof(block)) == 0);
+            }
         }
         CHECK(uiChunks == uiUsed);
+        CHECK(pMap->chunks().size() == uiChunks);
         if (uiEmptyBetween == 0)
             CHECK(uiOldFound == uiChunks);
-        MESSAGE("map", m, ": ", uiChunks, " chunks, ", uiEmptyBetween, " empty slots between the used ones; the old "
-                "parser finds ", uiOldFound, (sOldMissed.empty() ? std::string() : ", misses" + sOldMissed));
+        MESSAGE(name, ": version ", pMap->package().version(), ", ", uiChunks, " chunks, ", uiEmptyBetween,
+                " empty slots between the used ones; the old parser finds ", uiOldFound,
+                (sOldMissed.empty() ? std::string() : ", misses" + sOldMissed));
     }
     CHECK(uiMaps > 0);
 }
 
-TEST_CASE("ReadMapUopAddresses: time to read the map tables of a real Classic Client, old parser against new")
+namespace
 {
-    // Gated by UOFILES_CC_DIR and UOFILES_BENCH (the number of rounds; the best one is reported). The old parser
-    //  reads the file Sphere keeps open for the blocks; the new one opens and closes its own.
+
+// The block lists of the timed reads of map 0 (896 x 512 blocks): every block in file order; random blocks; random
+//  areas of 5 x 5 blocks (a player's view), each 5 runs of 5 blocks one block column (512 blocks) apart.
+std::vector<uint> BenchBlocks(int iPattern, uint uiBlocks)
+{
+    std::vector<uint> blocks;
+    std::uint32_t lcg = 12345;
+    auto next = [&lcg]() { lcg = lcg * 1103515245u + 12345u; return lcg >> 8; };
+    if (iPattern == 0)
+    {
+        for (uint b = 0; b < uiBlocks; ++b)
+            blocks.push_back(b);
+    }
+    else if (iPattern == 1)
+    {
+        for (int i = 0; i < 200000; ++i)
+            blocks.push_back(next() % uiBlocks);
+    }
+    else
+    {
+        for (int i = 0; i < 8000; ++i)
+        {
+            const uint bx = next() % (896 - 5), by = next() % (512 - 5);
+            for (uint dx = 0; dx < 5; ++dx)
+                for (uint dy = 0; dy < 5; ++dy)
+                    blocks.push_back((bx + dx) * 512 + by + dy);
+        }
+    }
+    return blocks;
+}
+
+} // namespace
+
+TEST_CASE("CServerMapBlock: time to read the terrain blocks of a real Classic Client, old table against MapUopFile")
+{
+    // Gated by UOFILES_CC_DIR and UOFILES_BENCH (the number of rounds; the best one is reported). The old read: the
+    //  chunk table (here the right one, from ScanMapUopAddresses), scanned, then a seek and a read of a CSFile. The new
+    //  one: ReadMapUopBlock. Both read the same bytes. Then the start-up of the six maps: a CSFile opened for each (as
+    //  Sphere keeps it), then the table of the old parser, against a MapUopFile opened and kept.
     const std::string rounds_text = uofiles_test::env("UOFILES_BENCH");
     if (uofiles_test::env("UOFILES_CC_DIR").empty() || rounds_text.empty())
         return;
     const int iRounds = std::max(1, std::atoi(rounds_text.c_str()));
     using clock = std::chrono::steady_clock;
-    const auto ms = [](clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
-    CSFile csFiles[6];
-    std::string paths[6];
-    for (int m = 0; m < 6; ++m)
+    const auto ns = [](clock::duration d) { return std::chrono::duration<double, std::nano>(d).count(); };
+
+    const std::string path = MapUopPath(0);
+    CSFile csFile;
+    REQUIRE(OpenCSFile(csFile, path));
+    uint uiUsed = 0, uiEmptyBetween = 0;
+    const MapAddressTable table = ScanMapUopAddresses(path, 0, uiUsed, uiEmptyBetween);
+    const std::unique_ptr<uofiles::MapUopFile> pMap = OpenMapUop(path.c_str(), 0);
+    REQUIRE(pMap);
+    const uint uiBlocks = static_cast<uint>(std::min<std::uint64_t>(pMap->block_count(), 896u * 512u));
+
+    const char* const names[] = {"in file order", "random", "5x5 areas"};
+    for (int iPattern = 0; iPattern < 3; ++iPattern)
     {
-        paths[m] = uofiles_test::client_file("UOFILES_CC_DIR", ("map" + std::to_string(m) + "LegacyMUL.uop").c_str());
-        if (!OpenCSFile(csFiles[m], paths[m]))
-            paths[m].clear();
+        const std::vector<uint> blocks = BenchBlocks(iPattern, uiBlocks);
+        double dOld = 1e18, dNew = 1e18;
+        CUOMapBlock blockOld{}, blockNew{};
+        std::uint64_t uiSumOld = 0, uiSumNew = 0;
+        for (int round = 0; round < iRounds; ++round)
+        {
+            uiSumOld = uiSumNew = 0;
+            auto start = clock::now();
+            for (uint b : blocks)
+            {
+                OldUopBlockRead(csFile, table, b, blockOld);
+                uiSumOld += blockOld.m_Meter[0].m_wTerrainIndex + blockOld.m_Meter[63].m_wTerrainIndex;
+            }
+            dOld = std::min(dOld, ns(clock::now() - start));
+            start = clock::now();
+            for (uint b : blocks)
+            {
+                ReadMapUopBlock(*pMap, 0, b, blockNew);
+                uiSumNew += blockNew.m_Meter[0].m_wTerrainIndex + blockNew.m_Meter[63].m_wTerrainIndex;
+            }
+            dNew = std::min(dNew, ns(clock::now() - start));
+        }
+        CHECK(uiSumOld == uiSumNew);
+        MESSAGE("map0, ", blocks.size(), " blocks ", std::string(names[iPattern]), ", best of ", iRounds, ": old ",
+                dOld / double(blocks.size()), " ns per block, new ", dNew / double(blocks.size()), " ns");
     }
-    double dOld = 1e9, dNew = 1e9;
+
+    double dOldOpen = 1e18, dNewOpen = 1e18;
+    std::uint64_t uiNewBytes = 0;
     for (int round = 0; round < iRounds; ++round)
     {
-        MapAddressTable table{};
         auto start = clock::now();
         for (int m = 0; m < 6; ++m)
         {
-            if (!paths[m].empty())
-                OldMapUopAddresses(csFiles[m], m, table);
+            CSFile f;
+            if (!OpenCSFile(f, MapUopPath(m)))
+                continue;
+            MapAddressTable t{};
+            OldMapUopAddresses(f, m, t);
         }
-        dOld = std::min(dOld, ms(clock::now() - start));
+        dOldOpen = std::min(dOldOpen, ns(clock::now() - start));
         start = clock::now();
+        std::unique_ptr<uofiles::MapUopFile> files[6];
+        uiNewBytes = 0;
         for (int m = 0; m < 6; ++m)
         {
-            if (!paths[m].empty())
-                CHECK(ReadMapUopAddresses(paths[m].c_str(), m, table.rows));
+            const std::string p = MapUopPath(m);
+            CSFile f;
+            if (!OpenCSFile(f, p))
+                continue;
+            files[m] = OpenMapUop(p.c_str(), m);
+            REQUIRE(files[m]);
+            uiNewBytes += sizeof(uofiles::MapUopFile) + files[m]->package().entries().size() * sizeof(uofiles::UopEntry) +
+                files[m]->chunks().size() * sizeof(uofiles::MapUopChunk);
         }
-        dNew = std::min(dNew, ms(clock::now() - start));
+        dNewOpen = std::min(dNewOpen, ns(clock::now() - start));
     }
-    MESSAGE("best of ", iRounds, " rounds, the tables of all the maps: old parser ", dOld, " ms, new ", dNew, " ms");
+    MESSAGE("the six maps opened (a CSFile each, then the table), best of ", iRounds, ": old ", dOldOpen / 1e6,
+            " ms, new ", dNewOpen / 1e6, " ms; memory: old table ", sizeof(MapAddress) * MAP_SUPPORTED_QTY * MAP_SUPPORTED_QTY,
+            " bytes, new ", uiNewBytes + MAP_SUPPORTED_QTY * sizeof(void*), " bytes");
 }

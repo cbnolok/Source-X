@@ -16,22 +16,22 @@
 #include <memory>
 
 class CUOMultiSource;
+struct CUOMapBlock;
+namespace uofiles
+{
+	class MapUopFile;
+}
 
 
 ////////////////////////////////////////////////////////
 
-class MapAddress
-{
-public:
-	uint dwFirstBlock;
-	uint dwLastBlock;
-	int64 qwAdress;
-};
+// Opens a mapNLegacyMUL.uop with uofiles: the chunks of map iMap, any package version and codec. Logs why it failed
+//  and returns nullptr.
+std::unique_ptr<uofiles::MapUopFile> OpenMapUop(lpctstr ptcPath, int iMap);
 
-ullong HashFileName(CSString csFile);
-
-// Fills addresses with the chunks of a mapNLegacyMUL.uop of version 5, read by uofiles. Logs why it failed.
-bool ReadMapUopAddresses(lpctstr ptcPath, int iMap, MapAddress (&addresses)[MAP_SUPPORTED_QTY]);
+// Reads the terrain block uiBlockIndex of map iMap from its mapNLegacyMUL.uop. False when the block is not in the
+//  file, or (logged) when it can't be read.
+bool ReadMapUopBlock(const uofiles::MapUopFile& file, int iMap, uint uiBlockIndex, CUOMapBlock& block);
 
 extern struct CUOInstall
 {
@@ -45,7 +45,7 @@ public:
 	CSFile m_File[ VERFILE_QTY ];	// Get our list of files we need to access.
 	VERFILE_FORMAT m_FileFormat[ VERFILE_QTY ]; // File format versions
 
-	CSFile	m_Maps[MAP_SUPPORTED_QTY];			// mapX.mul
+	CSFile	m_Maps[MAP_SUPPORTED_QTY];			// mapX.mul or mapXLegacyMUL.uop (then also open in m_pMapUop)
 	CSFile	m_Mapdif[MAP_SUPPORTED_QTY];		// mapdifX.mul
 	CSFile	m_Mapdifl[MAP_SUPPORTED_QTY];		// mapdiflX.mul
 	CSFile	m_Statics[MAP_SUPPORTED_QTY];		// staticsX.mul
@@ -53,8 +53,6 @@ public:
 	CSFile	m_Stadif[MAP_SUPPORTED_QTY];		// stadifX.mul
 	CSFile	m_Stadifi[MAP_SUPPORTED_QTY];		// stadifiX.mul
 	CSFile	m_Stadifl[MAP_SUPPORTED_QTY];		// stadiflX.mul
-	bool m_IsMapUopFormat[MAP_SUPPORTED_QTY];	// true for maps that are uop format
-	MapAddress m_UopMapAddress[MAP_SUPPORTED_QTY][MAP_SUPPORTED_QTY]; //For uop parsing. Note: might need to be ajusted later if format changes.
     CUOTiledata m_tiledata;
 
 	CSVFile m_CsvFiles[8];		// doors.txt, stairs.txt (x2), roof.txt, misc.txt, teleprts.txt, floors.txt, walls.txt
@@ -63,6 +61,7 @@ public:
 
 private:
 	std::unique_ptr<CUOMultiSource> m_pMultiSource;	// multi.idx/multi.mul and MultiCollection.uop, read by uofiles.
+	std::unique_ptr<uofiles::MapUopFile> m_pMapUop[MAP_SUPPORTED_QTY];	// The mapXLegacyMUL.uop of m_Maps; null for mapX.mul.
 
 public:
 	CSString GetFullExePath( lpctstr pszName = nullptr ) const;
@@ -90,6 +89,8 @@ public:
 	bool ReadMulData(CSFile &file, const CUOIndexRec &Index, void * pData);
 
 	const CUOMultiSource& GetMultiSource() const noexcept;
+	// The map package of map file iMapFile, read by uofiles; nullptr when the map is a mapX.mul or is not open.
+	const uofiles::MapUopFile* GetMapUop(int iMapFile) const noexcept;
 
 private:
 	bool OpenMultiCollection();

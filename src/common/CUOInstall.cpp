@@ -1,3 +1,4 @@
+#include "../game/uo_files/CUOMapBlock.h"
 #include "../game/uo_files/CUOMultiItemRec.h"
 #include "../game/CServerConfig.h"
 #include "../sphere/threads.h"
@@ -18,8 +19,6 @@ CUOInstall::CUOInstall() :
 	m_pMultiSource(std::make_unique<CUOMultiSource>())
 {
 	memset(m_FileFormat, 0, sizeof(m_FileFormat));
-	memset(m_IsMapUopFormat, 0, sizeof(m_IsMapUopFormat));
-	memset(m_UopMapAddress, 0, sizeof(m_UopMapAddress));
 };
 
 CUOInstall::~CUOInstall() = default;
@@ -29,32 +28,43 @@ const CUOMultiSource& CUOInstall::GetMultiSource() const noexcept
 	return *m_pMultiSource;
 }
 
-bool ReadMapUopAddresses(lpctstr ptcPath, int iMap, MapAddress (&addresses)[MAP_SUPPORTED_QTY])
+const uofiles::MapUopFile* CUOInstall::GetMapUop(int iMapFile) const noexcept
 {
-	ADDTOCALLSTACK("ReadMapUopAddresses");
-	uofiles::MapUopFile file;
+	if ((iMapFile < 0) || (iMapFile >= MAP_SUPPORTED_QTY))
+		return nullptr;
+	return m_pMapUop[iMapFile].get();
+}
+
+std::unique_ptr<uofiles::MapUopFile> OpenMapUop(lpctstr ptcPath, int iMap)
+{
+	ADDTOCALLSTACK("OpenMapUop");
+	auto pFile = std::make_unique<uofiles::MapUopFile>();
 	uofiles::Error err;
-	if (!file.open(ptcPath, (uint)iMap, err))
+	if (!pFile->open(ptcPath, (uint)iMap, err))
 	{
-		g_Log.EventError("Can't read the chunks of map%dLegacyMUL.uop: %s.\n", iMap, err.message.c_str());
-		return false;
+		g_Log.EventError("Can't read map%dLegacyMUL.uop: %s. The map is treated as missing.\n", iMap, err.message.c_str());
+		return nullptr;
 	}
-	const std::span<const uofiles::MapUopChunk> chunks = file.chunks();
-	size_t uiChunks = chunks.size();
-	if (uiChunks > MAP_SUPPORTED_QTY)
+	return pFile;
+}
+
+static_assert(sizeof(CUOMapBlock) == uofiles::kMapBlockSize, "CUOMapBlock is the 196 bytes of a terrain block");
+
+bool ReadMapUopBlock(const uofiles::MapUopFile& file, int iMap, uint uiBlockIndex, CUOMapBlock& block)
+{
+	uofiles::Error err;
+	const std::span<std::uint8_t, uofiles::kMapBlockSize> bytes(reinterpret_cast<std::uint8_t*>(&block), sizeof(block));
+	switch (file.read_block(uiBlockIndex, bytes, err))
 	{
-		g_Log.EventError("map%dLegacyMUL.uop has %" PRIuSIZE_T " chunks of %u blocks: only the first %d are read.\n",
-			iMap, uiChunks, uofiles::kMapUopChunkBlocks, MAP_SUPPORTED_QTY);
-		uiChunks = MAP_SUPPORTED_QTY;
+		case uofiles::ReadStatus::found:
+			return true;
+		case uofiles::ReadStatus::missing:
+			return false;
+		case uofiles::ReadStatus::failed:
+			break;
 	}
-	memset(addresses, 0, sizeof(addresses));
-	for (size_t x = 0; x < uiChunks; ++x)
-	{
-		addresses[x].dwFirstBlock = (uint)x * uofiles::kMapUopChunkBlocks;
-		addresses[x].dwLastBlock = addresses[x].dwFirstBlock + chunks[x].block_count - 1;
-		addresses[x].qwAdress = (int64)chunks[x].offset;
-	}
-	return true;
+	g_Log.EventError("Can't read the terrain block %u of map%dLegacyMUL.uop: %s.\n", uiBlockIndex, iMap, err.message.c_str());
+	return false;
 }
 
 bool CUOInstall::OpenMultiCollection()
@@ -343,82 +353,21 @@ VERFILE_TYPE CUOInstall::OpenFiles( ullong ullMask )
 
 							if (m_Maps[index].IsFileOpen())
 							{
-								m_IsMapUopFormat[index] = false;
+								m_pMapUop[index].reset();
 							}
 							else
 							{
 								sprintf(verdata_str_buf, "map%dLegacyMUL.uop", index);
 								OpenFile(m_Maps[index], verdata_str_buf, OF_READ | OF_SHARE_DENY_WRITE);
 
-								//Should parse uop file here for faster reference later.
+								// Read by uofiles. A package it can't read is logged and treated as missing.
 								if (m_Maps[index].IsFileOpen())
 								{
-									m_IsMapUopFormat[index] = true;
-
-									// Version 5 (the Classic Client has it from 7.0.50 at the latest) is read by uofiles. The parser below,
-									//  older, counts the entries down on every slot of the table: it misses the last chunks of a table with
-									//  empty slots between the used ones (map0 and map1 of the 2026 Classic Client).
-									dword dwUopVersion = 0;
-									m_Maps[index].Seek(sizeof(dword), SEEK_SET);
-									m_Maps[index].Read(&dwUopVersion, sizeof(dword));
-									if ((dwUopVersion != 5) || !ReadMapUopAddresses(m_Maps[index].GetFilePath(), index, m_UopMapAddress[index]))
-									{
-										dword dwHashLo, dwHashHi, dwCompressedSize, dwHeaderLenght, dwFilesInBlock, dwTotalFiles, dwLoop;
-										uint64 qwUOPPtr;
-
-										m_Maps[index].Seek(sizeof(dword) * 3, SEEK_SET);
-										m_Maps[index].Read(&dwHashLo, sizeof(dword));
-										m_Maps[index].Read(&dwHashHi, sizeof(dword));
-										qwUOPPtr = ((uint64)dwHashHi << 32) + dwHashLo;
-										m_Maps[index].Seek(sizeof(dword), SEEK_CUR);
-										m_Maps[index].Read(&dwTotalFiles, sizeof(dword));
-										m_Maps[index].Seek((int)qwUOPPtr, SEEK_SET);
-										dwLoop = dwTotalFiles;
-
-										while (qwUOPPtr > 0)
-										{
-											m_Maps[index].Read(&dwFilesInBlock, sizeof(dword));
-											m_Maps[index].Read(&dwHashLo, sizeof(dword));
-											m_Maps[index].Read(&dwHashHi, sizeof(dword));
-											qwUOPPtr = ((uint64)dwHashHi << 32) + dwHashLo;
-
-											while ((dwFilesInBlock > 0) && (dwTotalFiles > 0))
-											{
-												--dwTotalFiles;
-												--dwFilesInBlock;
-
-												m_Maps[index].Read(&dwHashLo, sizeof(dword));
-												m_Maps[index].Read(&dwHashHi, sizeof(dword));
-												m_Maps[index].Read(&dwHeaderLenght, sizeof(dword));
-												m_Maps[index].Read(&dwCompressedSize, sizeof(dword));
-
-												MapAddress pMapAddress;
-												pMapAddress.qwAdress = (((uint64)dwHashHi << 32) + dwHashLo) + dwHeaderLenght;
-
-												m_Maps[index].Seek(sizeof(dword), SEEK_CUR);
-												m_Maps[index].Read(&dwHashLo, sizeof(dword));
-												m_Maps[index].Read(&dwHashHi, sizeof(dword));
-												uint64 qwHash = ((uint64)dwHashHi << 32) + dwHashLo;
-												m_Maps[index].Seek(sizeof(dword) + sizeof(word), SEEK_CUR);
-
-												for (dword x = 0; x < dwLoop; ++x)
-												{
-													sprintf(verdata_str_buf, "build/map%dlegacymul/%.8u.dat", index, x);
-													if (HashFileName(verdata_str_buf) == qwHash)
-													{
-														pMapAddress.dwFirstBlock = x * 4096;
-														pMapAddress.dwLastBlock = (x * 4096) + (dwCompressedSize / 196) - 1;
-														m_UopMapAddress[index][x] = pMapAddress;
-														break;
-													}
-												}
-											}
-
-											m_Maps[index].Seek((int)qwUOPPtr, SEEK_SET);
-										}
-									}
-								}//End of UOP Map parsing
-								else if (index == 0) // neither file exists, map0 is required
+									m_pMapUop[index] = OpenMapUop(m_Maps[index].GetFilePath(), index);
+									if (!m_pMapUop[index])
+										m_Maps[index].Close();
+								}
+								if (!m_Maps[index].IsFileOpen() && (index == 0)) // neither file can be read, map0 is required
 								{
 									fFileLoaded = false;
 									break;
@@ -472,6 +421,7 @@ VERFILE_TYPE CUOInstall::OpenFiles( ullong ullMask )
 						{
 							if (m_Maps[index].IsFileOpen())
 								m_Maps[index].Close();
+							m_pMapUop[index].reset();
 							if (m_Staidx[index].IsFileOpen())
 								m_Staidx[index].Close();
 							if (m_Statics[index].IsFileOpen())
@@ -599,6 +549,7 @@ void CUOInstall::CloseFiles()
 	for ( i = 0; i < MAP_SUPPORTED_QTY; ++i )
 	{
 		if ( m_Maps[i].IsFileOpen() )		m_Maps[i].Close();
+		m_pMapUop[i].reset();
 		if ( m_Statics[i].IsFileOpen() )	m_Statics[i].Close();
 		if ( m_Staidx[i].IsFileOpen() )		m_Staidx[i].Close();
 		if ( m_Mapdif[i].IsFileOpen() )		m_Mapdif[i].Close();
@@ -828,80 +779,4 @@ bool CVerDataMul::FindVerDataBlock(VERFILE_TYPE type, dword id, CUOIndexRec & In
 		}
 	}
 	return false;
-}
-
-//////////////////////////////////////////////////////////////////
-// -UOP Filename Hash function
-ullong HashFileName(CSString csFile)
-{
-	uint eax, ecx, edx, ebx, esi, edi;
-
-	eax = ecx = edx = 0;
-	ebx = edi = esi = (int32) csFile.GetLength() + 0xDEADBEEF;
-
-	int i = 0;
-
-	for ( ; i + 12 < csFile.GetLength(); i += 12 )
-	{
-		edi = (int32) ( ( csFile[ i + 7 ] << 24 ) | ( csFile[ i + 6 ] << 16 ) | ( csFile[ i + 5 ] << 8 ) | csFile[ i + 4 ] ) + edi;
-		esi = (int32) ( ( csFile[ i + 11 ] << 24 ) | ( csFile[ i + 10 ] << 16 ) | ( csFile[ i + 9 ] << 8 ) | csFile[ i + 8 ] ) + esi;
-		edx = (int32) ( ( csFile[ i + 3 ] << 24 ) | ( csFile[ i + 2 ] << 16 ) | ( csFile[ i + 1 ] << 8 ) | csFile[ i ] ) - esi;
-
-		edx = ( edx + ebx ) ^ ( esi >> 28 ) ^ ( esi << 4 );
-		esi += edi;
-		edi = ( edi - edx ) ^ ( edx >> 26 ) ^ ( edx << 6 );
-		edx += esi;
-		esi = ( esi - edi ) ^ ( edi >> 24 ) ^ ( edi << 8 );
-		edi += edx;
-		ebx = ( edx - esi ) ^ ( esi >> 16 ) ^ ( esi << 16 );
-		esi += edi;
-		edi = ( edi - ebx ) ^ ( ebx >> 13 ) ^ ( ebx << 19 );
-		ebx += esi;
-		esi = ( esi - edi ) ^ ( edi >> 28 ) ^ ( edi << 4 );
-		edi += ebx;
-	}
-
-	if ( csFile.GetLength() - i > 0 )
-	{
-		switch ( csFile.GetLength() - i )
-		{
-			case 12:
-				esi += (int32) csFile[ i + 11 ] << 24;
-			case 11:
-				esi += (int32) csFile[ i + 10 ] << 16;
-			case 10:
-				esi += (int32) csFile[ i + 9 ] << 8;
-			case 9:
-				esi += (int32) csFile[ i + 8 ];
-			case 8:
-				edi += (int32) csFile[ i + 7 ] << 24;
-			case 7:
-				edi += (int32) csFile[ i + 6 ] << 16;
-			case 6:
-				edi += (int32) csFile[ i + 5 ] << 8;
-			case 5:
-				edi += (int32) csFile[ i + 4 ];
-			case 4:
-				ebx += (int32) csFile[ i + 3 ] << 24;
-			case 3:
-				ebx += (int32) csFile[ i + 2 ] << 16;
-			case 2:
-				ebx += (int32) csFile[ i + 1 ] << 8;
-			case 1:
-				ebx += (int32) csFile[ i ];
-				break;
-		}
-
-		esi = ( esi ^ edi ) - ( ( edi >> 18 ) ^ ( edi << 14 ) );
-		ecx = ( esi ^ ebx ) - ( ( esi >> 21 ) ^ ( esi << 11 ) );
-		edi = ( edi ^ ecx ) - ( ( ecx >> 7 ) ^ ( ecx << 25 ) );
-		esi = ( esi ^ edi ) - ( ( edi >> 16 ) ^ ( edi << 16 ) );
-		edx = ( esi ^ ecx ) - ( ( esi >> 28 ) ^ ( esi << 4 ) );
-		edi = ( edi ^ edx ) - ( ( edx >> 18 ) ^ ( edx << 14 ) );
-		eax = ( esi ^ edi ) - ( ( edi >> 8 ) ^ ( edi << 24 ) );
-
-		return ( (int64) edi << 32 ) | eax;
-	}
-
-	return ( (int64) esi << 32 ) | eax;
 }

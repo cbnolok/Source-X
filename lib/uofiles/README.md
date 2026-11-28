@@ -1,7 +1,7 @@
 # uofiles
 
 Readers for the Ultima Online client data files. C++20, no dependency on Sphere: zlib is the only external library.
-SphereServer uses it through thin adapters (`src/common/CUOMultiSource`, `ReadMapUopAddresses` in
+SphereServer uses it through thin adapters (`src/common/CUOMultiSource`, `OpenMapUop` and `ReadMapUopBlock` in
 `src/common/CUOInstall.cpp`); other projects can build it on its own.
 
 What it reads today:
@@ -106,4 +106,4 @@ Sphere's own tests (`tests/src/t_UOFiles.cpp`) compare the library with copies o
   `src/uop_container/compression.rs`, `codec.rs` and `compression_algorithms_explained.md`.
 - Multis and `housing.bin`: UODynamapper `docs/client_research/ghidra-housing/results/uosa_housing.md`, uocf
   `classic/multis`.
-- The hash is Bob Jenkins' lookup3 `hashlittle2`, as the clients and Sphere's `HashFileName` use it.
+- The hash is Bob Jenkins' lookup3 `hashlittle2`, as the clients use it, and Sphere did in its own map parser.

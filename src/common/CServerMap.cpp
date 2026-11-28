@@ -483,61 +483,41 @@ void CServerMapBlock::Load( int bx, int by )
 	if ( ! fPatchedTerrain )
 	{
 		const int iMapNumber = g_MapList.GetMapFileNum(m_map);
-		CSFile * pFile = &(g_Install.m_Maps[iMapNumber]);
-		ASSERT(pFile != nullptr);
-		ASSERT(pFile->IsFileOpen());
-
-		// determine the location in the file where the data needs to be read from
-		CUOIndexRec index;
-		index.SetupIndex(uiBlockIndex * sizeof(CUOMapBlock), sizeof(CUOMapBlock));
-
-		dword fileOffset = index.GetFileOffset();
-		if (g_Install.m_IsMapUopFormat[iMapNumber])
+		const uofiles::MapUopFile * pMapUop = g_Install.GetMapUop(iMapNumber);
+		if (pMapUop != nullptr)
 		{
-			for ( int i = 0; i < MAP_SUPPORTED_QTY; ++i )
+			// mapXLegacyMUL.uop
+			if ( !ReadMapUopBlock(*pMapUop, iMapNumber, uiBlockIndex, m_Terrain) )
 			{
-				MapAddress pMapAddress = g_Install.m_UopMapAddress[iMapNumber][i];
-				if ((uiBlockIndex <= pMapAddress.dwLastBlock ) && (uiBlockIndex >= pMapAddress.dwFirstBlock ))
-				{
-					fileOffset = (dword)(pMapAddress.qwAdress + ((uiBlockIndex - pMapAddress.dwFirstBlock)*196LL));
-					break;
-				}
+				memset( &m_Terrain, 0, sizeof( m_Terrain ));
+				throw CSError(LOGL_CRIT, 0, "CServerMapBlock: Read UOP");
+			}
+		}
+		else
+		{
+			CSFile * pFile = &(g_Install.m_Maps[iMapNumber]);
+			ASSERT(pFile != nullptr);
+			ASSERT(pFile->IsFileOpen());
+
+			// determine the location in the file where the data needs to be read from
+			CUOIndexRec index;
+			index.SetupIndex(uiBlockIndex * sizeof(CUOMapBlock), sizeof(CUOMapBlock));
+
+			dword fileOffset = index.GetFileOffset();
+
+			// seek to position in file
+			if ( (uint)pFile->Seek( fileOffset, SEEK_SET ) != fileOffset )
+			{
+				memset( &m_Terrain, 0, sizeof(m_Terrain));
+				throw CSError(LOGL_CRIT, CSFile::GetLastError(), "CServerMapBlock: Seek Ver");
 			}
 
-
-		/*	// when the map is in a UOP container we need to modify the file offset to account for the block header
-			// data. the uop file format splits the map data into smaller 'blocks', each of which has its on header (as
-			// well as an overall file header)
-			//
-			// we must therefore determine which block of data contains the map information we need, and then add
-			// the extra number of bytes to our file offset
-			const uint fileHeaderLength = 40; // length of overall file header
-			const uint blockHeaderLength = 12; // length of the block header
-			const uint firstDataEntryOffset = 3412; // offset of first actual data byte within a block
-			const uint firstBlockDataEntryOffset = fileHeaderLength + blockHeaderLength + firstDataEntryOffset; // offset of first actual data byte for the first entry in the file
-			const uint mapBlockLength = 802816; // maximum size of a block
-
-			// note: to avoid writing code that parse the UOP format properly we are calculating a new offset based on the
-			// sizes of the blocks as-of client 7.0.24.0. the nature of the UOP format allows the block lengths to differ
-			// and for the data to be compressed, so we should watch out for this in the future (and if this happens we'll
-			// have to handle UOP data properly)
-
-			uint block = fileOffset / mapBlockLength;
-			fileOffset += firstBlockDataEntryOffset + ((firstDataEntryOffset) * (block / 100)) + (blockHeaderLength * block);*/
-		}
-
-		// seek to position in file
-		if ( (uint)pFile->Seek( fileOffset, SEEK_SET ) != fileOffset )
-		{
-			memset( &m_Terrain, 0, sizeof(m_Terrain));
-			throw CSError(LOGL_CRIT, CSFile::GetLastError(), "CServerMapBlock: Seek Ver");
-		}
-
-		// read terrain data
-		if ( pFile->Read( &m_Terrain, sizeof(CUOMapBlock)) <= 0 )
-		{
-			memset( &m_Terrain, 0, sizeof( m_Terrain ));
-			throw CSError(LOGL_CRIT, CSFile::GetLastError(), "CServerMapBlock: Read");
+			// read terrain data
+			if ( pFile->Read( &m_Terrain, sizeof(CUOMapBlock)) <= 0 )
+			{
+				memset( &m_Terrain, 0, sizeof( m_Terrain ));
+				throw CSError(LOGL_CRIT, CSFile::GetLastError(), "CServerMapBlock: Read");
+			}
 		}
 	}
 

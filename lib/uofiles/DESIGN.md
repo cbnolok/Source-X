@@ -102,10 +102,13 @@ section 7). That is a behaviour decision of its own.
 The library could decide from all the entries (`detect_mul_multi_layout`, which decides every client measured),
 but the adapter passes it Sphere's choice, so that no client reads differently than before.
 
-**The map packages: version 5 only, the old parser as the fallback.** The 7.0.50 (2017), 2024 and 2026 Classic
-Clients all ship version 5 map packages. `MapUopFile` reads version 4 too, but no real version 4 map was at hand to
-cross-check, so Sphere keeps its parser for version 4. When uofiles fails on a version 5 file, Sphere logs the
-error and the old parser reads the file, as before.
+**Every map package, any version, and no fallback.** Sphere's own UOP parser is gone: `MapUopFile` reads the
+version 4 and 5 packages, cross-checked on the version 4 `map0xLegacyMUL.uop` of the 2026 Classic Client (113
+chunks, the same blocks as a scan of its bytes). When uofiles can't read a package, Sphere logs why and treats the
+map as missing, as when no file is found: map0 is then fatal, map1 falls back to the files of map0, another map
+is disabled. The alternatives: keeping the old parser as a fallback would keep its bugs (section 7, 1 and 6) and a
+second reader to maintain; reading the package anyway, with the chunks it could read, would leave holes in the map,
+read as garbage before.
 
 **Strict map open.** The entries must be exactly the chunks 0 to n-1, each of 1 to 4096 whole blocks. Anything
 else fails the open, so that the map has no holes. A permissive reader would mask problems like the one found:
@@ -121,9 +124,17 @@ alternatives: decoding every compressed chunk at the open would check them all u
 decoding the whole map (90 MB for map0) at every start-up; keeping them all decoded would cost that memory. The
 cache takes a mutex, so the reads of compressed chunks from several threads take turns, decoding included.
 
-**The adapter fills Sphere's table.** `ReadMapUopAddresses` writes `m_UopMapAddress`, the table `CServerMapBlock::Load`
-already scans, and drops the library object. Replacing that table is the first step of the migration (section 5),
-kept apart so that the fix stays small.
+**Sphere keeps the `MapUopFile`, not a table.** `CUOInstall` holds a `MapUopFile` per UOP map, and
+`CServerMapBlock::Load` reads each block with `read_block` (through `ReadMapUopBlock`): a constant-time lookup and a
+positioned read, instead of the scan of a 256-row table and a seek and a read of the `CSFile`. Measured old against
+new (the table scan with `CSFile`, against `read_block` with `pread`), per block of map0, Nightly build, best of 10:
+in file order 610-920 ns against 310-460 ns, at random 790-820 ns against 470-480 ns, in 5x5 areas 675 ns against
+375 ns (2024 and 2026 Classic Clients). Start-up, the six maps: 3.6 ms with the old parser, 0.57 ms with
+`MapUopFile`, about the time of the version 5 table read by uofiles in the previous version (0.43 ms, then
+copied into the table). Memory: 19 KB for the six packages (the entry tables and the chunks) and 2 KB of
+pointers, against the 1 MB table. `m_Maps` keeps the package open too, as a `CSFile`, for the checks of
+`CUOMapList` (open, size, extension): one more file descriptor per UOP map, no code changed there. The
+alternative, a table filled by the library, was the previous version: it kept the scan and the 1 MB.
 
 **Inside Sphere, sources rather than a static library.** The INTERFACE target makes every Sphere target compile the
 library with its own flags: the MSVC runtime, the sanitizers, `_NIGHTLYBUILD`, the warning set. A static library
@@ -158,7 +169,7 @@ and `src/game/uo_files`:
 
 | File | Sphere reads it in | Newer variant | Decision |
 |---|---|---|---|
-| `mapN.mul` / `mapNLegacyMUL.uop` | `CUOInstall::OpenFiles`, `CServerMapBlock::Load` | the version 5 UOP, with empty slots in its table (2026 CC map0/map1) | Added (`MapUopFile`). Sphere dispatches version 5 to it. Its old parser stays for version 4. |
+| `mapN.mul` / `mapNLegacyMUL.uop` | `CUOInstall::OpenFiles`, `CServerMapBlock::Load` | the version 5 UOP, with empty slots in its table (2026 CC map0/map1) | Added (`MapUopFile`). Sphere reads every map package through it, block by block; `mapN.mul` stays in Sphere. |
 | `staidxN.mul` / `staticsN.mul` | `CServerStaticsBlock::LoadStatics` | none: the 2026 Classic Client still ships and updates them | Nothing to add. |
 | `mapdifN`, `mapdiflN`, `stadifN`, `stadiflN`, `stadifiN` | `CServerMapDiffCollection::LoadMapDiffs` (UseMapDiffs) | none: the clients stopped applying the diffs at 6.0.14.3; 7.0 clients still ship stale stadif files | Nothing to add. |
 | `tiledata.mul` | `CUOTiledata::Load` (whole, at start-up) | `tileart.uop`, the Enhanced Client's tile properties, which the Classic Clients ship too (7.0.20 to 2026); but the Classic Client still ships `tiledata.mul` and updates it | Nothing to add now (borderline: an install without `tiledata.mul`). |
@@ -183,21 +194,12 @@ Changelog. Each step is tested the way the multis and the maps were: a copy of t
 in `tests/src/t_UOFiles.cpp`, on hand-made files and, gated, on every record of the real clients (7.0.50, 2024,
 2026, and a pre-High Seas install where the step reads one).
 
-### Step 1. Map terrain from UOP packages: the rest of it
+### Step 1. Map terrain from UOP packages (done)
 
-Today `CUOInstall` keeps, besides the open `CSFile`, a 256 x 256 `MapAddress` table (1 MB, static) that
-`CServerMapBlock::Load` scans linearly for every block it loads. The block offset is also kept in a `dword`.
-
-- Moves: the table and its scan. `CUOInstall` holds one `uofiles::MapUopFile` per UOP map, and
-  `CServerMapBlock::Load` calls `read_block(uiBlockIndex, m_Terrain bytes, err)` instead of seeking the `CSFile`.
-  The version 4 path goes too, once a real version 4 map has been cross-checked (`MapUopFile` already reads
-  version 4 packages in the tests).
-- API: `MapUopFile::open(path, map, err)`, `read_block(block, span<uint8_t, 196>, err)`, `block_count()`
-  (to check against the map size from the ini; a smaller file is logged at start-up instead of failing at the
-  first missing block).
-- Sphere keeps: the map numbering and sizes (`CUOMapList`), the diffs, the block cache, `CUOMapMeter` and
-  `CUOMapBlock`, which are the bytes `read_block` fills.
-- Gains: no 1 MB table, a constant-time lookup instead of up to 256 comparisons per block load, 64-bit offsets.
+`CUOInstall` holds one `uofiles::MapUopFile` per UOP map, and `CServerMapBlock::Load` reads the blocks with
+`read_block`. The 1 MB `MapAddress` table, its scan, Sphere's UOP parser and its name hash are gone, the version 4
+path with them. The measurements are in section 3. Still to do: `block_count()` against the map size from the
+ini, so that a smaller file is logged at start-up instead of failing at the first missing block.
 
 ### Step 2. Map terrain from `mapN.mul`
 
@@ -270,12 +272,14 @@ one used.
 | Load all 16384 multi ids | 50-58 ms | 1.2 ms |
 | Load the 800 multis with data | 1.0 ms | 0.49 ms |
 | Read the tables of the six map packages | 3.3 ms | 0.43 ms |
+| Open the six map packages, kept for the block reads | 3.6 ms | 0.57 ms |
+| Read one map block | 600-920 ns | 310-480 ns |
 
 `MultiCollection.uop` alone opens in about 0.2 ms, and its 862 multis load in 14.5 ms (zlib). Steps 3 and 5 are the
 ones to watch: tiledata is read whole at start-up today, and statics are the most frequent reads at run time.
 
 **Memory.** Today: 8 bytes per multi.idx entry (68 KB), 40 bytes per MultiCollection entry (35 KB), the per-thread
-buffers, and about 6 KB per map package while its table is read. Step 1 frees Sphere's 1 MB `m_UopMapAddress`.
+buffers, and 19 KB for the six map packages of a Classic Client. Step 1 freed Sphere's 1 MB `m_UopMapAddress`.
 Reading `staidx` whole would cost about 9 MB for the six maps of the 2026 client (1.17 million blocks, 8 bytes
 each), against nothing today. So step 3 keeps it on demand, unless measurement shows a gain that justifies the
 memory.
@@ -305,7 +309,7 @@ otherwise.
    too, and misses the last chunks. `CServerMapBlock::Load` then reads their blocks at `block * 196`. On the 2026
    Classic Client, map0 misses chunks 109-111 and map1 misses chunks 28, 29 and 109-111: the server answers
    `SERV.MAP(7000,1000,0,0).TERRAIN` with `0fb00` and logs "invalid id 0xfb00", where the file has terrain 04,
-   z -15. Fixed for version 5 by this library. The version 4 path still has it.
+   z -15. Fixed: every map package is read by this library.
 2. **The verdata file id of multi.mul.** `VERFILE_MULTI` is 0x0B, the verdata id of `gumpidx.mul`, while multi.mul
    is 0x0E (UO SDK, uocf `verdata.rs`). A verdata multi patch (file 0x0E) is never applied. A gump index patch
    (file 0x0B) whose block number is a multi id is read as that multi. Repro: a verdata.mul with one entry
@@ -322,7 +326,7 @@ otherwise.
    Seas file is misread the other way. The comment in `DetectMulVersions` notes the risk.
 6. **More than 256 map chunks.** The old parser writes `m_UopMapAddress[index][x]` for every matching
    `x < declared count`, so a package with more than 256 chunks writes into the next map's row. Repro: a
-   hand-made map package with 257 chunks. The version 5 path caps the chunks and logs the excess.
-7. **32-bit offsets.** `CServerMapBlock::Load` keeps the block offset in a `dword`, the old UOP parser seeks with
-   `(int)`, and `ReadMulIndex` computes `(int)(id * 12)`. A file over 2 GB would be misread. The real files are far
+   hand-made map package with 257 chunks. Fixed: the table is gone, and `MapUopFile` reads any number of chunks.
+7. **32-bit offsets.** `CServerMapBlock::Load` keeps the block offset in a `dword`, the old UOP parser sought with
+   `(int)` (gone with it), and `ReadMulIndex` computes `(int)(id * 12)`. A file over 2 GB would be misread. The real files are far
    from that (map0 is about 90 MB).

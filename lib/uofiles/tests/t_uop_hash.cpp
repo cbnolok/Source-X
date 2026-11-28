@@ -8,7 +8,8 @@
 //  - the hashes in the entry table of the 2024 Classic Client MultiCollection.uop, each tied to its name by the
 //    multi id that the entry payload starts with (no hash code involved); housing.bin is the one entry that is not
 //    a multi;
-//  - the empty name: the clients' variant, as Sphere's HashFileName (src/common/CUOInstall.cpp), returns c << 32.
+//  - the empty name: the clients' variant, as the HashFileName Sphere had (src/common/CUOInstall.cpp until 2026-11-28),
+//    returns c << 32.
 
 TEST_CASE("uofiles: uop_hash matches the lookup3 reference vector")
 {

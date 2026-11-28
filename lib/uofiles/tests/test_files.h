@@ -4,8 +4,8 @@
 *  real-client directories.
 *
 * The bytes are laid out from the format references (uop_package.h's header comment, UODynamapper's uocf
-*  uop_container, Sphere's CUOInstall map UOP parser), never with code of the library: the tests compare what the
-*  library reads with values written here by hand.
+*  uop_container, the map UOP parser Sphere's CUOInstall had), never with code of the library: the tests compare
+*  what the library reads with values written here by hand.
 */
 
 #ifndef UOFILES_TEST_FILES_H
