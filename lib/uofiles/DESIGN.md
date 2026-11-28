@@ -95,8 +95,8 @@ before `mapNLegacyMUL.uop`. An ini setting was considered and set aside. Some mu
 worse than their multi.mul copy: in some, every part has tile 0, and others lack the hidden parts. So "UOP first"
 would break houses that work today. `MultiFiles::set_priority` lets other projects choose otherwise.
 
-**Verdata stays in Sphere.** `CUOMulti` still reads the verdata patches, and the multi.idx entries marked as patches
-(bit 31 of the length), the old way. Moving verdata means moving its file ids too, and one of them is wrong (see
+**Verdata stays in Sphere.** `CUOMulti` still finds and reads the verdata patches, and the multi.idx entries marked
+as patches (bit 31 of the length); only their records are decoded by the library (`decode_mul_multi`). Moving verdata means moving its file ids too, and one of them is wrong (see
 section 7). That is a behaviour decision of its own.
 
 **The multi.mul layout comes from Sphere.** `CUOInstall::DetectMulVersions` decides the record size from entry 0.
@@ -379,6 +379,8 @@ otherwise.
 4. **A length that is not a whole number of records.** `CUOMulti::Load` allocates `length / record size` records
    and reads `length` bytes into them. The `ASSERT` stops this in Debug and Nightly builds. In Release builds it
    is a heap overflow. Repro: a High Seas multi.idx entry of length 20. The adapter reads whole records only.
+   Fixed (fix/multi-mul-load) for the verdata.mul patches too: `CUOMulti::Load` reads their bytes and decodes the
+   whole records with `decode_mul_multi` (`CUOMultiSource::DecodeMulRecords`), as for multi.mul.
 5. **The High Seas multi layout is decided from entry 0 only.** If multi 0 has no data, `ReadMulIndex` fails and a
    High Seas multi.mul is read as 12-byte records. Repro: a High Seas multi.idx with entry 0 `{0xFFFFFFFF, 0}`
    and entry 1 of 32 bytes: multi 1 loads as 2 shifted 12-byte records. An entry 0 of 48 bytes in a pre-High

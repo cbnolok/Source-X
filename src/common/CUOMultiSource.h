@@ -8,6 +8,7 @@
 
 #include "../game/uo_files/uofiles_enums.h"
 #include "../game/uo_files/uofiles_types.h"
+#include <span>
 #include <uofiles/multi.h>
 
 struct CUOMultiItemRec_HS;
@@ -20,7 +21,7 @@ struct CUOMultiItemRec_HS;
 *    of them when the client has no multi.idx/multi.mul.
 * This follows the maps (mapN.mul before mapNLegacyMUL.uop), and keeps every multi of multi.mul as it was read before.
 * The verdata patches and the index entries marked as verdata (bit 31 of the length) are not read here: CUOMulti
-*  reads them as before.
+*  reads them, and decodes them with DecodeMulRecords.
 */
 class CUOMultiSource
 {
@@ -62,6 +63,11 @@ public:
     //  When the file has the multi but its data can't be read, the error is logged and fFailed is set, with no
     //  components.
     Result Read(MULTI_TYPE id, CUOMultiItemRec_HS** ppItems, uint* piQty) const;
+
+    // Decodes multi.mul records (the data of a verdata.mul patch): *ppItems receives a new[] array of the *piQty whole
+    //  records of bytes, in the layout of format; the bytes after the last whole record are ignored, as in multi.mul.
+    static void DecodeMulRecords(std::span<const byte> bytes, VERFILE_FORMAT format, CUOMultiItemRec_HS** ppItems,
+        uint* piQty);
 
     // Reads housing.bin of MultiCollection.uop, the tables of the house design tool, with the feature masks as the file
     //  gives them (missing when MultiCollection.uop is not open or has no housing.bin).

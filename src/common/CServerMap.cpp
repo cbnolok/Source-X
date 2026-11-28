@@ -620,57 +620,19 @@ size_t CUOMulti::Load(MULTI_TYPE id)
 		return m_iItemQty;
 	}
 
-	// A patch in verdata.mul (or a multi.idx entry marked as one, read from verdata.mul too).
+	// A patch in verdata.mul (or a multi.idx entry marked as one, read from verdata.mul too), in the multi.mul layout:
+	//  its whole records, as multi.mul is read.
 	if (!g_Install.ReadMulIndex(VERFILE_MULTIIDX, VERFILE_MULTI, id, Index))
 		return 0;
 
-	switch (g_Install.GetMulFormat(VERFILE_MULTIIDX))
+	std::vector<byte> data(Index.GetBlockLength());
+	if (!data.empty() && !g_Install.ReadMulData(VERFILE_MULTI, Index, data.data()))
 	{
-	case VERFORMAT_HIGHSEAS: // high seas multi format (CUOMultiItemRec_HS)
-		m_iItemQty = (uint)(Index.GetBlockLength() / sizeof(CUOMultiItemRec_HS));
-		m_pItems = new CUOMultiItemRec_HS[m_iItemQty];
-		ASSERT(m_pItems);
-
-		ASSERT((sizeof(m_pItems[0]) * m_iItemQty) >= Index.GetBlockLength());
-		if (!g_Install.ReadMulData(VERFILE_MULTI, Index, static_cast <CUOMultiItemRec_HS *>(m_pItems)))
-		{
-			// No components, as for a missing multi.
-			g_Log.EventError("Can't read the multi 0%x from verdata.mul.\n", (uint)id);
-			Release();
-			return 0;
-		}
-		break;
-
-	case VERFORMAT_ORIGINAL: // old format (CUOMultiItemRec)
-	default:
-		m_iItemQty = (uint)(Index.GetBlockLength() / sizeof(CUOMultiItemRec));
-		m_pItems = new CUOMultiItemRec_HS[m_iItemQty];
-		ASSERT(m_pItems);
-
-		CUOMultiItemRec* pItems = new CUOMultiItemRec[m_iItemQty];
-		ASSERT((sizeof(pItems[0]) * m_iItemQty) >= Index.GetBlockLength());
-		if (!g_Install.ReadMulData(VERFILE_MULTI, Index, static_cast <CUOMultiItemRec *>(pItems)))
-		{
-			g_Log.EventError("Can't read the multi 0%x from verdata.mul.\n", (uint)id);
-			delete[] pItems;
-			Release();
-			return 0;
-		}
-
-		// copy to new format
-		for (uint i = 0; i < m_iItemQty; ++i)
-		{
-			m_pItems[i].m_wTileID = pItems[i].m_wTileID;
-			m_pItems[i].m_dx = pItems[i].m_dx;
-			m_pItems[i].m_dy = pItems[i].m_dy;
-			m_pItems[i].m_dz = pItems[i].m_dz;
-			m_pItems[i].m_visible = pItems[i].m_visible;
-			m_pItems[i].m_shipAccess = 0;
-		}
-
-		delete[] pItems;
-		break;
+		// No components, as for a missing multi.
+		g_Log.EventError("Can't read the multi 0%x from verdata.mul.\n", (uint)id);
+		return 0;
 	}
+	CUOMultiSource::DecodeMulRecords(data, g_Install.GetMulFormat(VERFILE_MULTIIDX), &m_pItems, &m_iItemQty);
 
 	HitCacheTime();
 	return m_iItemQty;

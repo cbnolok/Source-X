@@ -90,3 +90,46 @@ TEST_CASE("CUOMulti: a verdata.mul multi patch that can't be read has no compone
         CHECK(multi.GetItemCount() == 0);
     }
 }
+
+TEST_CASE("CUOMulti: a verdata.mul multi patch is read in whole records")
+{
+    struct Case
+    {
+        VERFILE_FORMAT format;
+        std::uint32_t uiRecords;    // The whole records of the patch.
+        std::uint32_t uiExtra;      // The bytes after them.
+    };
+    // 16-byte records: 1 and 4 bytes (20 bytes, as a High Seas entry of 20), 2 and none. 12-byte records: 1 and 11
+    //  bytes, 2 and none.
+    for (const Case& c : {Case{VERFORMAT_HIGHSEAS, 1, 4}, Case{VERFORMAT_HIGHSEAS, 2, 0},
+                          Case{VERFORMAT_ORIGINAL, 1, 11}, Case{VERFORMAT_ORIGINAL, 2, 0}})
+    {
+        const bool fHighSeas = (c.format == VERFORMAT_HIGHSEAS);
+        CAPTURE(c.format);
+        CAPTURE(c.uiRecords);
+        CAPTURE(c.uiExtra);
+        Bytes data;
+        for (std::uint32_t i = 0; i < c.uiRecords; ++i)
+        {
+            data.u16(0x0400 + i).i16(-2 - (int)i).i16(3).i16(-4).u32(1 - i);
+            if (fHighSeas)
+                data.u32(i);
+        }
+        for (std::uint32_t i = 0; i < c.uiExtra; ++i)
+            data.u8(0xA0 + i);
+        const VerDataInstall install(VerDataFile({{kMultiId, VerDataDataStart(1), (std::uint32_t)data.size()}}, data),
+                                     c.format);
+        const CUOMulti multi(static_cast<MULTI_TYPE>(kMultiId));
+        REQUIRE(multi.GetItemCount() == c.uiRecords);
+        for (std::uint32_t i = 0; i < c.uiRecords; ++i)
+        {
+            const CUOMultiItemRec_HS* pItem = multi.GetItem(i);
+            CHECK(pItem->m_wTileID == 0x0400 + i);
+            CHECK(pItem->m_dx == -2 - (int)i);
+            CHECK(pItem->m_dy == 3);
+            CHECK(pItem->m_dz == -4);
+            CHECK(pItem->m_visible == 1 - i);
+            CHECK(pItem->m_shipAccess == (fHighSeas ? i : 0u));
+        }
+    }
+}

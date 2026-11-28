@@ -17,13 +17,31 @@ static_assert(offsetof(CUOMultiItemRec_HS, m_shipAccess) == offsetof(uofiles::Mu
 static_assert(std::is_trivially_copyable_v<CUOMultiItemRec_HS>);
 
 
+namespace
+{
+
+uofiles::MulMultiLayout LayoutOf(VERFILE_FORMAT format) noexcept
+{
+    return (format == VERFORMAT_HIGHSEAS) ? uofiles::MulMultiLayout::highseas16 : uofiles::MulMultiLayout::classic12;
+}
+
+// *ppItems receives a new[] copy of the components, *piQty their number.
+void CopyComponents(const std::vector<uofiles::MultiComponent>& components, CUOMultiItemRec_HS** ppItems, uint* piQty)
+{
+    const uint uiQty = (uint)components.size();
+    *ppItems = new CUOMultiItemRec_HS[uiQty];
+    if (uiQty != 0)
+        memcpy(static_cast<void*>(*ppItems), components.data(), uiQty * sizeof(CUOMultiItemRec_HS));
+    *piQty = uiQty;
+}
+
+} // namespace
+
 bool CUOMultiSource::OpenMul(lpctstr ptcIdxPath, lpctstr ptcMulPath, VERFILE_FORMAT format)
 {
     ADDTOCALLSTACK("CUOMultiSource::OpenMul");
-    const uofiles::MulMultiLayout layout = (format == VERFORMAT_HIGHSEAS) ?
-        uofiles::MulMultiLayout::highseas16 : uofiles::MulMultiLayout::classic12;
     uofiles::Error err;
-    if (_files.mul().open(ptcIdxPath, ptcMulPath, layout, err))
+    if (_files.mul().open(ptcIdxPath, ptcMulPath, LayoutOf(format), err))
         return true;
     g_Log.EventError("Can't read the multis of multi.idx/multi.mul: %s.\n", err.message.c_str());
     return false;
@@ -99,12 +117,17 @@ CUOMultiSource::Result CUOMultiSource::Read(MULTI_TYPE id, CUOMultiItemRec_HS** 
             break;
     }
 
-    const uint uiQty = (uint)components.size();
-    *ppItems = new CUOMultiItemRec_HS[uiQty];
-    if (uiQty != 0)
-        memcpy(static_cast<void*>(*ppItems), components.data(), uiQty * sizeof(CUOMultiItemRec_HS));
-    *piQty = uiQty;
+    CopyComponents(components, ppItems, piQty);
     return result;
+}
+
+void CUOMultiSource::DecodeMulRecords(std::span<const byte> bytes, VERFILE_FORMAT format, CUOMultiItemRec_HS** ppItems,
+    uint* piQty)
+{
+    ADDTOCALLSTACK("CUOMultiSource::DecodeMulRecords");
+    thread_local std::vector<uofiles::MultiComponent> components;
+    uofiles::decode_mul_multi(bytes, LayoutOf(format), components);
+    CopyComponents(components, ppItems, piQty);
 }
 
 uofiles::ReadStatus CUOMultiSource::ReadHousing(uofiles::HousingTables& tables, uofiles::Error& err) const
