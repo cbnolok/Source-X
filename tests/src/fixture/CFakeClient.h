@@ -4,6 +4,7 @@
 #include "../../../src/common/sphereproto.h"
 #include "../../../src/network/CNetState.h"
 #include "../../../src/game/uo_files/uofiles_enums_creid.h"
+#include <array>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -27,8 +28,9 @@ struct CPointMap;
 //    it. As a real client, it connects to the login server, then to the game server (another connection: another
 //    network state). It doesn't encrypt: the server must accept the unencrypted clients (CTestNoCryptScope).
 // Either way it reads the packets the server sends as a client of its version: their lengths (TestClientPacketLength,
-//  from ClassicUO's table: a desynchronization otherwise), its player (0x1B, 0x20). What the client can't read is kept
-//  (GetDesyncs).
+//  from ClassicUO's table: a desynchronization otherwise), its player and the mobiles it sees (0x1B, 0x20, 0x21, 0x22,
+//  0x77, 0x78, 0x1D). What the client can't read is kept (GetDesyncs).
+// It walks as a real client (Walk): the walk sequence, and the delay between the requests (the time of the world moves).
 // Its destruction closes the connections, then deletes the account and its chars; the objects scheduled for deletion
 //  are destroyed (as at the end of a tick): those the test deleted too.
 class CFakeClient final : public CNetStateTestSink
@@ -73,9 +75,9 @@ public:
     // The account logs in, as after the game login (0x91) and before the char selection (CClient::LogIn): the client is
     //  in game mode, with no char.
     void LoginAccount();
-    // A new player char of the account enters the world at that point: it's placed (logged out), then
-    //  CClient::Setup_Start (@Login, the login messages). The account logs in first if it isn't. The objects need a UID:
-    //  call it in a CTestRunModeScope.
+    // A new player char of the account enters the world at that point, as after the char creation: it has the stats of
+    //  CreateChar, a pack and a bank; it's placed (logged out), then CClient::Setup_Start (@Login, the login messages).
+    //  The account logs in first if it isn't. The objects need a UID: call it in a CTestRunModeScope.
     CChar* Login(const CPointMap& pt, CREID_TYPE id = CREID_MAN);
 
     // ----- The login by the packets. Each step is false if the server didn't answer as the client waits for.
@@ -164,6 +166,13 @@ public:
 
     // ----- What the client sees.
 
+    struct Equip
+    {
+        dword dwUid;
+        word wId;
+        byte bLayer;
+        word wHue;
+    };
     struct Mobile
     {
         dword dwUid = 0;
@@ -171,21 +180,51 @@ public:
         short x = 0;
         short y = 0;
         int8 z = 0;
-        byte bDir = 0;
+        byte bDir = 0;          // As sent: the running flag (0x80) aside from 0x1B.
         word wHue = 0;
         byte bFlags = 0;
         byte bNoto = 0;
+        std::vector<Equip> vEquip;  // From 0x78.
     };
-    // Its player (0x1B, then 0x20).
+    // Its player (0x1B, then 0x20, 0x78, 0x21, 0x22 and the steps it made).
     const Mobile& GetPlayer() const noexcept
     {
         return _player;
     }
+    // A mobile it sees (0x78, then 0x77), or null. It forgets it on 0x1D, or farther than its view range (sent with 0xC8,
+    //  as the server's answer), as ClassicUO.
+    const Mobile* FindMobile(dword dwUid) const noexcept;
+
     // The packets it couldn't read: their length isn't the one the client of its version reads, or their content
     //  doesn't fill it. A message for each.
     const std::vector<std::string>& GetDesyncs() const noexcept
     {
         return _vDesyncs;
+    }
+
+    // ----- Walking.
+
+    enum class WalkResult
+    {
+        Accepted,   // 0x22 for the request.
+        Rejected,   // 0x21.
+        NoReply
+    };
+    // A request to walk in that direction (0x02: a step if the player faces it, else a turn), with the walk sequence and
+    //  the fast walk key (0: the server sent none), after the time a real client waits since its last request (the time of
+    //  the world moves): ClassicUO's delays (80 ms after a turn; after a step 400 ms walking, 200 ms running, half that
+    //  mounted).
+    WalkResult Walk(DIR_TYPE dir, bool fRun = false);
+    // The same request at once, faster than a real client.
+    WalkResult WalkNow(DIR_TYPE dir, bool fRun = false);
+    byte GetWalkSequence() const noexcept
+    {
+        return _bWalkSeq;
+    }
+    // The sequence of the next request, wrong for the server: a test of its check.
+    void SetWalkSequence(byte bSeq) noexcept
+    {
+        _bWalkSeq = bSeq;
     }
 
     // ----- The packets.
@@ -214,16 +253,27 @@ public:
     }
 
 private:
+    struct Step
+    {
+        byte bSeq;
+        short x;
+        short y;
+        byte bDir;
+    };
+
     void OnPacketSent(PacketSend* pPacket) override;
     CNetState* GetConnection() const noexcept;
     void OpenConnection(std::unique_ptr<CNetState>& pState);
     void CloseConnection(std::unique_ptr<CNetState>& pState);
     bool SentSince(size_t uiFirst, byte bId) const;
     CChar* EnterWorld(size_t uiFirst);
+    WalkResult Request(DIR_TYPE dir, bool fRun);
 
     // The client reads the packet (its length, its content), as ClassicUO.
     void Read(const std::vector<byte>& vPacket);
+    void ReadMobile(const std::vector<byte>& vPacket);
     void Desync(const std::vector<byte>& vPacket, const std::string& sWhat);
+    void RemoveFarMobiles();
 
     dword _dwVersion;
     std::unique_ptr<CNetState> _pState;         // The game connection.
@@ -241,6 +291,15 @@ private:
     CharList _charList;
 
     Mobile _player;
+    std::vector<Mobile> _vMobiles;
+    // The steps sent, not confirmed yet: the first _uiSteps. As ClassicUO's walker: at most MAX_STEP_COUNT, the client
+    //  waits for the confirmations beyond.
+    static constexpr size_t kuiMaxSteps = 5;
+    std::array<Step, kuiMaxSteps> _aSteps;
+    size_t _uiSteps;
+    byte _bViewRange;
+    byte _bWalkSeq;
+    int64 _iWalkDelay;              // Before the next request.
 };
 
 #endif // _INC_CFAKECLIENT_H

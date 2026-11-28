@@ -13,9 +13,12 @@
 #include "../../../src/network/CNetworkOutput.h"
 #include "../../../src/network/CPacketManager.h"
 #include "../../../src/network/send.h"
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 // What the network manager and the network threads do with a state, for a fake client: the server's own functions, the
 //  socket aside.
@@ -97,9 +100,24 @@ namespace
     constexpr dword kdwGameWindow = 2'00'00'00;         // 0xBF.05 and 0xBF.0B on entering the world.
     constexpr dword kdwClientType = 3'00'00'05;         // 0xBF.0F at the login complete (ClassicUO's CV_306E: 3.0.0e).
     constexpr dword kdwViewRange = 3'00'05'04;          // 0xC8 at the login complete (3.0.5d).
+    constexpr dword kdwNewMobileIncoming = 7'00'33'01;  // 0x78: the hue of each item, without the 0x8000 flag.
     constexpr dword kdwNewCities = 7'00'13'00;          // 0xA9: the start locations with their point and cliloc.
 
-    constexpr ushort kuiNewCharStat = 25;       // The str, dex and int of the chars of CreateChar.
+    constexpr byte kbLayerMount = 0x19;
+    constexpr ushort kuiNewCharStat = 25;       // The str, dex and int of the chars of Login and CreateChar.
+
+    // ClassicUO's delays before the next walk request (MovementSpeed.cs, Constants.TURN_DELAY).
+    constexpr int64 kiTurnDelay = 80;
+    int64 StepDelay(bool fRun, bool fMounted) noexcept
+    {
+        if (fMounted)
+            return fRun ? 100 : 200;
+        return fRun ? 200 : 400;
+    }
+
+    // The offset of a step in a direction of the protocol: north, then clockwise.
+    constexpr short kiStepX[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+    constexpr short kiStepY[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
 
     std::string Hex(uint uiVal)
     {
@@ -118,7 +136,7 @@ CFakeClient::CFakeClient(dword dwReportedVersion) : CFakeClient(dwReportedVersio
 
 CFakeClient::CFakeClient(dword dwVersion, Unconnected, std::string_view svAccount) :
     _dwVersion(dwVersion), _pAccount(nullptr), _relay{}, _fRelayed(false), _fVersionRequested(false),
-    _bLoginError(0xFF), _dwFeatures(0)
+    _bLoginError(0xFF), _dwFeatures(0), _aSteps{}, _uiSteps(0), _bViewRange(kbViewRange), _bWalkSeq(0), _iWalkDelay(0)
 {
     CTestEngine::Init();
     CNetTestAccess::GetPackets();
@@ -212,6 +230,14 @@ CChar* CFakeClient::Login(const CPointMap& pt, CREID_TYPE id)
     if (pChar == nullptr)
         throw std::runtime_error("CFakeClient::Login: the char wasn't created");
     pChar->SetName(_pAccount->GetName());
+    // The stats of a new char (CChar::InitPlayer), the hits, stamina and mana full: a char without stamina can't walk.
+    for (const STAT_TYPE stat : {STAT_STR, STAT_DEX, STAT_INT})
+    {
+        pChar->Stat_SetBase(stat, kuiNewCharStat);
+        pChar->Stat_SetVal(stat, pChar->Stat_GetMax(stat));
+    }
+    pChar->GetBank();       // Its containers (InitPlayer).
+    pChar->GetPackSafe();
     if (!pChar->SetPlayerAccount(_pAccount) || !pChar->MoveToChar(pt))
         throw std::runtime_error("CFakeClient::Login: the char wasn't placed in the world");
     if (pClient->Setup_Start(pChar) != PacketLoginError::Success)
@@ -405,6 +431,86 @@ void CFakeClient::Disconnect()
     CloseConnection(_pLoginState);
     CloseConnection(_pState);
     _player = Mobile{};
+    _vMobiles.clear();
+    _uiSteps = 0;
+    _bViewRange = kbViewRange;
+    _bWalkSeq = 0;
+    _iWalkDelay = 0;
+}
+
+void CFakeClient::RemoveFarMobiles()
+{
+    // As ClassicUO (World.Update): the mobiles farther than the view range from the player are forgotten, without a
+    //  packet of the server.
+    for (auto it = _vMobiles.begin(); it != _vMobiles.end();)
+    {
+        const int iDist = std::max(std::abs(it->x - _player.x), std::abs(it->y - _player.y));
+        if (iDist > _bViewRange)
+            it = _vMobiles.erase(it);
+        else
+            ++it;
+    }
+}
+
+const CFakeClient::Mobile* CFakeClient::FindMobile(dword dwUid) const noexcept
+{
+    for (const Mobile& mobile : _vMobiles)
+    {
+        if (mobile.dwUid == dwUid)
+            return &mobile;
+    }
+    return nullptr;
+}
+
+CFakeClient::WalkResult CFakeClient::Walk(DIR_TYPE dir, bool fRun)
+{
+    CWorldTestAccess::AdvanceTime(_iWalkDelay);
+    return Request(dir, fRun);
+}
+
+CFakeClient::WalkResult CFakeClient::WalkNow(DIR_TYPE dir, bool fRun)
+{
+    return Request(dir, fRun);
+}
+
+CFakeClient::WalkResult CFakeClient::Request(DIR_TYPE dir, bool fRun)
+{
+    // As ClassicUO (PlayerMobile.Walk): a step if the player faces that direction, else a turn; the client moves at
+    //  once, the server confirms (0x22) or puts it back (0x21).
+    if (_uiSteps >= kuiMaxSteps)
+        throw std::logic_error("CFakeClient::Walk: too many steps not confirmed, a real client waits");
+    const byte bDir = byte(dir & 0x07);
+    const bool fStep = ((_player.bDir & 0x07) == bDir);
+    Step step{_bWalkSeq, _player.x, _player.y, bDir};
+    if (fStep)
+    {
+        step.x = short(step.x + kiStepX[bDir]);
+        step.y = short(step.y + kiStepY[bDir]);
+    }
+    bool fMounted = false;
+    for (const Equip& equip : _player.vEquip)
+        fMounted = fMounted || (equip.bLayer == kbLayerMount);
+    _iWalkDelay = fStep ? StepDelay(fRun, fMounted) : kiTurnDelay;
+
+    _aSteps[_uiSteps] = step;
+    ++_uiSteps;
+    _bWalkSeq = (_bWalkSeq == 0xFF) ? byte(1) : byte(_bWalkSeq + 1);    // 0 only for the first, after a reset.
+
+    const size_t uiFirst = _vSent.size();
+    Receive(CTestPacket(0x02).Byte(byte(bDir | (fRun ? 0x80 : 0))).Byte(step.bSeq).Dword(0).Get());
+
+    for (size_t i = uiFirst; i < _vSent.size(); ++i)
+    {
+        const std::vector<byte>& vPacket = _vSent[i];
+        if ((vPacket.size() >= 2) && (vPacket[1] == step.bSeq))
+        {
+            if (vPacket[0] == 0x22)
+                return WalkResult::Accepted;
+            if (vPacket[0] == 0x21)
+                return WalkResult::Rejected;
+        }
+    }
+    return WalkResult::NoReply;
 }
 
 void CFakeClient::Receive(const std::vector<byte>& vData)
@@ -522,6 +628,9 @@ void CFakeClient::Read(const std::vector<byte>& vPacket)
             case 0x1B:  // Enter the world.
             {
                 _player = Mobile{};
+                _vMobiles.clear();
+                _uiSteps = 0;
+                _bWalkSeq = 0;
                 _player.dwUid = reader.Dword();
                 reader.Skip(4);
                 _player.wBody = reader.Word();
@@ -531,7 +640,7 @@ void CFakeClient::Read(const std::vector<byte>& vPacket)
                 _player.bDir = byte(reader.Byte() & 0x07);
                 break;
             }
-            case 0x20:  // Update the player.
+            case 0x20:  // Update the player: the walker is reset (ClassicUO's UpdatePlayer: DenyWalk(0xFF)).
             {
                 if (reader.Dword() != _player.dwUid)
                     break;
@@ -544,8 +653,97 @@ void CFakeClient::Read(const std::vector<byte>& vPacket)
                 reader.Skip(2);
                 _player.bDir = byte(reader.Byte() & 0x07);
                 _player.z = int8(reader.Byte());
+                _uiSteps = 0;
+                _bWalkSeq = 0;
+                RemoveFarMobiles();
                 break;
             }
+            case 0x21:  // Deny the walk: the player is put back, the walker is reset.
+            {
+                reader.Skip(1);
+                _player.x = short(reader.Word());
+                _player.y = short(reader.Word());
+                _player.bDir = byte(reader.Byte() & 0x07);
+                _player.z = int8(reader.Byte());
+                _uiSteps = 0;
+                _bWalkSeq = 0;
+                RemoveFarMobiles();
+                break;
+            }
+            case 0x22:  // Confirm the walk: the oldest step not confirmed.
+            {
+                const byte bSeq = reader.Byte();
+                _player.bNoto = reader.Byte();
+                if ((_uiSteps == 0) || (_aSteps[0].bSeq != bSeq))
+                {
+                    Desync(vPacket, "the confirmation of a step not requested (sequence " + std::to_string(bSeq) + ")");
+                    break;
+                }
+                _player.x = _aSteps[0].x;
+                _player.y = _aSteps[0].y;
+                _player.bDir = _aSteps[0].bDir;
+                std::copy(_aSteps.begin() + 1, _aSteps.begin() + ptrdiff_t(_uiSteps), _aSteps.begin());
+                --_uiSteps;
+                RemoveFarMobiles();
+                break;
+            }
+            case 0x77:  // A mobile moves: only one the client knows (ClassicUO's UpdateCharacter).
+            {
+                const dword dwUid = reader.Dword();
+                Mobile* pMobile = nullptr;
+                for (Mobile& mobile : _vMobiles)
+                {
+                    if (mobile.dwUid == dwUid)
+                        pMobile = &mobile;
+                }
+                const word wBody = reader.Word();
+                const short x = short(reader.Word());
+                const short y = short(reader.Word());
+                const int8 z = int8(reader.Byte());
+                const byte bDir = reader.Byte();
+                const word wHue = reader.Word();
+                const byte bFlags = reader.Byte();
+                const byte bNoto = reader.Byte();
+                if (dwUid == _player.dwUid)
+                {
+                    _player.wBody = wBody;
+                    _player.bFlags = bFlags;
+                    _player.bNoto = bNoto;
+                }
+                else if (pMobile != nullptr)
+                {
+                    pMobile->wBody = wBody;
+                    pMobile->x = x;
+                    pMobile->y = y;
+                    pMobile->z = z;
+                    pMobile->bDir = bDir;
+                    pMobile->wHue = wHue;
+                    pMobile->bFlags = bFlags;
+                    pMobile->bNoto = bNoto;
+                    RemoveFarMobiles();
+                }
+                break;
+            }
+            case 0x78:
+                ReadMobile(vPacket);
+                break;
+            case 0x1D:  // An object leaves the view.
+            {
+                const dword dwUid = reader.Dword();
+                for (auto it = _vMobiles.begin(); it != _vMobiles.end(); ++it)
+                {
+                    if (it->dwUid == dwUid)
+                    {
+                        _vMobiles.erase(it);
+                        break;
+                    }
+                }
+                break;
+            }
+            case 0xC8:  // The view range.
+                _bViewRange = reader.Byte();
+                RemoveFarMobiles();
+                break;
             case 0x82:  // A login error.
                 _bLoginError = reader.Byte();
                 break;
@@ -619,4 +817,58 @@ void CFakeClient::Read(const std::vector<byte>& vPacket)
     {
         Desync(vPacket, "the client reads past its end");
     }
+}
+
+void CFakeClient::ReadMobile(const std::vector<byte>& vPacket)
+{
+    // 0x78, as ClassicUO's UpdateObject: the mobile, then its items up to a serial 0. Before 7.0.33.1 an item has a hue
+    //  only if its graphic has the flag 0x8000.
+    CTestPacketReader reader(vPacket, 3);
+    Mobile mobile;
+    mobile.dwUid = reader.Dword();
+    mobile.wBody = reader.Word();
+    mobile.x = short(reader.Word());
+    mobile.y = short(reader.Word());
+    mobile.z = int8(reader.Byte());
+    mobile.bDir = reader.Byte();
+    mobile.wHue = reader.Word();
+    mobile.bFlags = reader.Byte();
+    mobile.bNoto = reader.Byte();
+    for (dword dwItem = reader.Dword(); dwItem != 0; dwItem = reader.Dword())
+    {
+        Equip equip{dwItem, reader.Word(), 0, 0};
+        equip.bLayer = reader.Byte();
+        if (_dwVersion >= kdwNewMobileIncoming)
+        {
+            equip.wHue = reader.Word();
+        }
+        else if (equip.wId & 0x8000)
+        {
+            equip.wId = word(equip.wId & 0x7FFF);
+            equip.wHue = reader.Word();
+        }
+        mobile.vEquip.push_back(equip);
+    }
+    if (reader.GetRemaining() > 0)
+        Desync(vPacket, std::to_string(reader.GetRemaining()) + " bytes after the last item");
+
+    if (mobile.dwUid == _player.dwUid)
+    {
+        // The player: not its position (ClassicUO).
+        _player.wBody = mobile.wBody;
+        _player.wHue = mobile.wHue;
+        _player.bFlags = mobile.bFlags;
+        _player.bNoto = mobile.bNoto;
+        _player.vEquip = std::move(mobile.vEquip);
+        return;
+    }
+    for (Mobile& known : _vMobiles)
+    {
+        if (known.dwUid == mobile.dwUid)
+        {
+            known = std::move(mobile);
+            return;
+        }
+    }
+    _vMobiles.push_back(std::move(mobile));
 }

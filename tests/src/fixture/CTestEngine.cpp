@@ -48,7 +48,8 @@ namespace
 
     // The tiledata entries of the items the server creates by itself, as in the client files: the containers it equips,
     //  the gold (stackable; weightless, as the 0.02 stones of a coin round to 0), and two floor tiles of the house designs
-    //  (flat): a floor, the dirt of the ground floor. The others weigh a stone and are a unit high.
+    //  (flat): a floor, the dirt of the ground floor. Then a wall that blocks the walk (kidWall). The others weigh a stone
+    //  and are a unit high.
     struct TiledataItem
     {
         ITEMID_TYPE id;
@@ -64,6 +65,7 @@ namespace
         {ITEMID_GOLD_C1, UFLAG2_STACKABLE, LAYER_NONE, 0, 1},
         {CTestEngine::kidFloorTile, UFLAG1_FLOOR, LAYER_NONE, 1, 0},
         {ITEMID_DIRT_TILE, UFLAG1_FLOOR, LAYER_NONE, 1, 0},
+        {CTestEngine::kidWall, UFLAG1_WALL | UFLAG1_BLOCK, LAYER_NONE, 255, 20},
     };
 
     // The names of the item types the scripts of the tests use (the TYPEDEFS of sphere_defs.scp), with the values of the
@@ -281,6 +283,11 @@ CREID_TYPE CTestEngine::CharDef(CREID_TYPE id)
 {
     const CResourceID rid(RES_CHARDEF, id);
     if (g_Cfg.m_ResHash.FindKey(rid) == sl::scont_bad_index())
-        g_Cfg.m_ResHash.AddSortKey(rid, new CCharBase(id));
+    {
+        // As c_man of the scripts: CAN=mt_equip|mt_walk|mt_run|mt_usehands.
+        CCharBase* pBase = new CCharBase(id);
+        pBase->m_Can = CAN_C_EQUIP | CAN_C_WALK | CAN_C_RUN | CAN_C_USEHANDS;
+        g_Cfg.m_ResHash.AddSortKey(rid, pBase);
+    }
     return id;
 }

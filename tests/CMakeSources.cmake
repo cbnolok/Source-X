@@ -9,6 +9,7 @@ set(SPHERE_TESTS_SOURCES
     tests/src/t_CResourceRef.cpp
     tests/src/t_CFakeClient.cpp
     tests/src/t_CFakeClientLogin.cpp
+    tests/src/t_CFakeClientWalk.cpp
     tests/src/fixture/CTestEngine.cpp
     tests/src/fixture/CFakeClient.cpp
     tests/src/fixture/CTestPacketLengths.cpp
