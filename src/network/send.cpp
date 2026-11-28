@@ -661,8 +661,8 @@ PacketPlayerStart::PacketPlayerStart(const CClient* target) : PacketSend(XCMD_St
 	writeInt32(0xffffffff);
 	writeInt16(0);
 	writeInt16(0);
-	writeInt16(pt.m_map > 0 ? (word)(g_MapList.GetMapSizeX(pt.m_map)) : 0x1800);
-	writeInt16(pt.m_map > 0 ? (word)(g_MapList.GetMapSizeY(pt.m_map)) : 0x1000);
+	writeInt16((word)(g_MapList.GetMapSizeX(pt.m_map)));
+	writeInt16((word)(g_MapList.GetMapSizeY(pt.m_map)));
 	writeInt16(0);
 	writeInt32(0);
 

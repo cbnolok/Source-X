@@ -196,6 +196,15 @@ public:
     {
         return _player;
     }
+    struct MapSize
+    {
+        word wWidth = 0;
+        word wHeight = 0;
+    };
+    const MapSize& GetMapSize() const noexcept      // 0x1B: the size of the map of the player.
+    {
+        return _mapSize;
+    }
     // A mobile it sees (0x78, then 0x77), or null. It forgets it on 0x1D, or farther than its view range (sent with 0xC8,
     //  as the server's answer), as ClassicUO.
     const Mobile* FindMobile(dword dwUid) const noexcept;
@@ -298,6 +307,7 @@ private:
     CharList _charList;
 
     Mobile _player;
+    MapSize _mapSize;
     std::vector<Mobile> _vMobiles;
     // The steps sent, not confirmed yet: the first _uiSteps. As ClassicUO's walker: at most MAX_STEP_COUNT, the client
     //  waits for the confirmations beyond.

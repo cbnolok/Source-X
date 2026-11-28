@@ -689,6 +689,13 @@ void CFakeClient::Read(const std::vector<byte>& vPacket)
                 _player.y = short(reader.Word());
                 _player.z = int8(reader.Word());
                 _player.bDir = byte(reader.Byte() & 0x07);
+                reader.Skip(1 + 4);     // 0, 0xFFFFFFFF.
+                // The bounds of the map: x, y (0, 0), width, height. ClassicUO skips them; the 4.0.6 client reads them
+                //  (gold_client.exe, the handler of 0x1B at 0x0041c5b0) and bounds its map by them in blocks of 8
+                //  (0x004ea660).
+                reader.Skip(2 + 2);
+                _mapSize.wWidth = reader.Word();
+                _mapSize.wHeight = reader.Word();
                 break;
             }
             case 0x20:  // Update the player: the walker is reset (ClassicUO's UpdatePlayer: DenyWalk(0xFF)).

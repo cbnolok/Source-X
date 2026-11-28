@@ -120,6 +120,17 @@ TEST_SUITE("Fixture")
         CHECK(CWorldTestAccess::CountScheduledDeletions() == uiScheduled);
     }
 
+    TEST_CASE("A fake client: the start (0x1B) has the size of the map of its char")
+    {
+        // Map 0 of the tests is 512x512 (CTestEngine), not the 6144x4096 of the map 0 of T2A.
+        CTestRunModeScope run;
+        CFakeClient client;
+        REQUIRE(client.Login(CTestEngine::Point(100, 100)) != nullptr);
+        CHECK(client.GetMapSize().wWidth == word(CTestEngine::kiMapSize));
+        CHECK(client.GetMapSize().wHeight == word(CTestEngine::kiMapSize));
+        CHECK_MESSAGE(client.GetDesyncs().empty(), client.GetDesyncs().size());
+    }
+
     TEST_CASE("Two fake clients: the char of each is sent to the other")
     {
         CTestRunModeScope run;
