@@ -1,0 +1,99 @@
+# uofiles
+
+Readers for the Ultima Online client data files. C++20, no dependency on Sphere: zlib is the only external library.
+SphereServer uses it through thin adapters (`src/common/CUOMultiSource`, `ReadMapUopAddresses` in
+`src/common/CUOInstall.cpp`); other projects can build it on its own.
+
+What it reads today:
+
+| File | Header | Notes |
+|---|---|---|
+| UOP packages (`*.uop`), versions 4 and 5 | `uop_package.h`, `uop_hash.h` | Entry table, lookup by name hash, stored and zlib payloads. |
+| `multi.idx` / `multi.mul` | `multi.h` (`MulMultiFile`) | 12- and 16-byte (High Seas) records, layout given or detected. |
+| `MultiCollection.uop` | `multi.h` (`MultiCollectionFile`) | Classic/Enhanced Client and Kingdom Reborn dialects; `housing.bin` read raw. |
+| Both multi sources | `multi.h` (`MultiFiles`) | One call; `multi.mul` first by default. |
+| `mapNLegacyMUL.uop` | `map.h` (`MapUopFile`) | The terrain blocks, by chunk, versions 4 and 5. |
+
+Every reader opens its file by reading only its index (or UOP entry table) and reads the records on demand.
+
+The design, the audit of the files Sphere reads and the plan to move Sphere's other readers here are in
+[DESIGN.md](DESIGN.md).
+
+## Building
+
+On its own:
+
+```sh
+cmake -S lib/uofiles -B build-uofiles -G Ninja
+cmake --build build-uofiles
+./build-uofiles/uofiles_tests
+```
+
+Options: `UOFILES_BUILD_TESTS` (on at the top level), `UOFILES_ZLIB_TARGET` (a zlib target to link; empty:
+`find_package(ZLIB)`), `UOFILES_DOCTEST_SOURCE_DIR` (a doctest source tree; empty: `find_package(doctest)`).
+The standalone build uses `/W4 /WX /permissive-` (MSVC) or `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror`.
+
+Inside Sphere (`lib/CMakeLists.txt`), `UOFILES_INTERFACE_SOURCES` makes `uofiles` an INTERFACE target that carries
+its sources, so that each Sphere target compiles them with its own flags (runtime library, sanitizers, warnings);
+`uofiles_tests` carries the library tests into Sphere's doctest binary (`SphereSvrX64_* --test`).
+
+## Using it
+
+Errors are values: a call that can fail returns `false` or a `ReadStatus` and fills a `uofiles::Error`
+(`error.h`) with a code and a message that names the file and the place in it. Only `std::bad_alloc` can escape.
+
+```cpp
+#include <uofiles/multi.h>
+
+uofiles::MultiFiles multis;
+uofiles::Error err;
+if (!multis.mul().open("multi.idx", "multi.mul", uofiles::MulMultiLayout::automatic, err))
+    log(err.message);
+if (!multis.multi_collection().open("MultiCollection.uop", err))
+    log(err.message);
+
+std::vector<uofiles::MultiComponent> parts;   // 16-byte POD records, the High Seas multi.mul layout
+uofiles::ReadScratch scratch;                 // reused buffers: no allocation per read once warm
+switch (multis.read(0x64, parts, err, &scratch))
+{
+    case uofiles::ReadStatus::found:   /* parts holds the components */ break;
+    case uofiles::ReadStatus::missing: /* no source has the id */ break;
+    case uofiles::ReadStatus::failed:  log(err.message); break;
+}
+```
+
+```cpp
+#include <uofiles/map.h>
+
+uofiles::MapUopFile map0;
+if (!map0.open("map0LegacyMUL.uop", 0, err))
+    log(err.message);
+std::array<std::uint8_t, uofiles::kMapBlockSize> block;
+if (map0.read_block(block_index, block, err) == uofiles::ReadStatus::found)
+    /* a u32 header, then 64 cells of u16 tile, i8 z */;
+```
+
+The objects are not copyable. Reads are `const` and can run from several threads: a file's positioned reads are
+serialized by its mutex, and a `ReadScratch` must not be shared between threads.
+
+## Tests
+
+`tests/` holds doctest cases; `test_main.cpp` is used only by the standalone build.
+
+- The files the tests read are built by hand, byte by byte, from the format references (`test_files.h`: `Bytes`,
+  `make_uop`, `TempFile`), never with a writer of this library. Expected values come from the references (the
+  hashes of the chunk and multi names are the ones found in the real tables), not from the code under test.
+- Real-client checks are skipped unless an environment variable names a client directory:
+  `UOFILES_CC_DIR` (a Classic Client, ideally 2024 or later, with `multi.idx`, `MultiCollection.uop` and the
+  `mapNLegacyMUL.uop` files), `UOFILES_EC_DIR` (an Enhanced Client), `UOFILES_KR_DIR` (Kingdom Reborn).
+  Sphere's tests also read `UOFILES_BENCH` (a number of rounds) to time the old readers against the new ones.
+
+Sphere's own tests (`tests/src/t_UOFiles.cpp`) compare the library with copies of the Sphere readers it replaces.
+
+## References
+
+- UOP: the client's `UOAssets` code as documented in the UODynamapper research notes
+  (`docs/client_research/ghidra-uop-header`), and the uocf library (`lib/uocf`, Rust).
+- Multis and `housing.bin`: UODynamapper `docs/client_research/ghidra-housing/results/uosa_housing.md`, uocf
+  `classic/multis`.
+- The hash is Bob Jenkins' lookup3 `hashlittle2`, as the clients and Sphere's `HashFileName` use it.

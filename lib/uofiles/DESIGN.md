@@ -1,0 +1,277 @@
+# uofiles: design, audit and migration plan
+
+The library starts with what Sphere could not read: `MultiCollection.uop` and the version 5 `mapNLegacyMUL.uop`
+tables with empty slots. Sphere's other readers stay where they are for now. This file records the choices made,
+the files Sphere reads and which of them have a newer variant, and the order in which the old readers can move
+here later.
+
+## 1. Constraints
+
+- No Sphere dependency: no `CSFile`, `CSString`, `g_Log`, `ASSERT`, Sphere types or precompiled header. The sources
+  skip Sphere's precompiled header, so a missing include fails the build.
+- Errors are values (`Error`, `ReadStatus`). The caller decides whether a failure is fatal and how it is logged.
+- Records are contiguous PODs with static_asserted layouts. There is no allocation per component, and multis and
+  map chunks are indexed by their number.
+- On-demand reads: opening a file reads its index or entry table, never all its records.
+- Fields are read one by one, little-endian (`detail/bytes.h`). A struct is copied whole only where its layout is
+  static_asserted to match the file (`MultiComponent`, the 16-byte High Seas record, on little-endian hosts).
+- Portable to MSVC (`/W4 /WX`), MinGW-w64, GCC, Clang and Apple Clang, with no implicit narrowing.
+
+## 2. Layout
+
+```
+include/uofiles/
+  error.h          Errc, Error, ReadStatus
+  binary_file.h    BinaryFile: read-only, 64-bit offsets, positioned reads behind a mutex
+  detail/bytes.h   little-endian field loads from a byte pointer (the callers check the bounds first)
+  uop_hash.h       uop_hash(): lookup3 hashlittle2, as the clients
+  uop_package.h    UopPackage, UopEntry, UopCompression
+  multi.h          MulMultiFile, MultiCollectionFile, MultiFiles, MultiComponent, ReadScratch
+  map.h            MapUopFile, MapUopChunk, map_uop_chunk_name/hash
+src/               one .cpp per reader
+tests/             doctest cases, test_files.h (hand-made bytes, temporary files, the real-client gates)
+```
+
+## 3. Choices, and the alternatives set aside
+
+**Errors as values.** `bool`/`ReadStatus`, plus an `Error` with a code and a message that names the file and the
+place in it. Exceptions were set aside because Sphere catches `CSError` around its loaders, and a second exception
+hierarchy would have to be translated at each call. A logging callback would tie the library to one policy. A
+`std::expected` return was set aside because Apple Clang's library support lags. The cost is one `Error` per call
+site.
+
+**The UOP entry table: a vector sorted by hash.** Lookup is a binary search (`find`). A hash map would cost more
+memory per entry and is not faster at these sizes (113 to 900 entries). Two entries with the same hash fail the
+open: a lookup by name could not tell them apart.
+
+**Indexes read whole, records on demand.** `multi.idx` takes 8 bytes per id in memory (68 KB for the 8480 ids of the
+2024 client), and the UOP tables 40 bytes per entry. Opening `multi.idx`/`multi.mul` takes 0.15 ms instead of
+0.07 ms, but each multi then needs one read instead of two seeks and two reads. The alternative, a positioned
+read of the 12-byte index record per lookup, is still the better choice for `staidx` (see the risks).
+
+**One component record for both multi sources.** `MultiComponent` has the layout of the High Seas multi.mul
+record, which is also Sphere's `CUOMultiItemRec_HS`. The adapter checks the identical layout with a static_assert
+and copies the components whole. The alternative was a library type with named flags (`drawn`, `flags2`) and a
+field-by-field conversion in Sphere. That would cost a copy per component, for no gain: on the 2024 client,
+which ships both files, every multi.mul record holds `flags = not_drawn ? 0 : 1` and `flags2` of the matching
+MultiCollection part.
+
+**Reusable buffers.** `ReadScratch` holds the compressed and the decoded bytes of a read. Sphere's adapter keeps one
+per thread (`thread_local`), so a multi load allocates only the components array that `CUOMulti` owns. Buffers kept
+in the reader objects were set aside because they would make the `const` reads unsafe from several threads.
+
+**`multi.mul` first, `MultiCollection.uop` for the ids it lacks.** This follows the maps, where `mapN.mul` is opened
+before `mapNLegacyMUL.uop`. An ini setting was considered and set aside. Some multis of `MultiCollection.uop` are
+worse than their multi.mul copy: in some, every part has tile 0, and others lack the hidden parts. So "UOP first"
+would break houses that work today. `MultiFiles::set_priority` lets other projects choose otherwise.
+
+**Verdata stays in Sphere.** `CUOMulti` still reads the verdata patches, and the multi.idx entries marked as patches
+(bit 31 of the length), the old way. Moving verdata means moving its file ids too, and one of them is wrong (see
+section 7). That is a behaviour decision of its own.
+
+**The multi.mul layout comes from Sphere.** `CUOInstall::DetectMulVersions` decides the record size from entry 0.
+The library could decide from all the entries (`detect_mul_multi_layout`, which decides every client measured),
+but the adapter passes it Sphere's choice, so that no client reads differently than before.
+
+**The map packages: version 5 only, the old parser as the fallback.** The 7.0.50 (2017), 2024 and 2026 Classic
+Clients all ship version 5 map packages. `MapUopFile` reads version 4 too, but no real version 4 map was at hand to
+cross-check, so Sphere keeps its parser for version 4. When uofiles fails on a version 5 file, Sphere logs the
+error and the old parser reads the file, as before.
+
+**Strict map open.** The entries must be exactly the chunks 0 to n-1, each uncompressed and of 1 to 4096 whole
+blocks. Anything else fails the open, so that the map has no holes. A permissive reader would mask problems like
+the one found: blocks silently read from the wrong place.
+
+**The adapter fills Sphere's table.** `ReadMapUopAddresses` writes `m_UopMapAddress`, the table `CServerMapBlock::Load`
+already scans, and drops the library object. Replacing that table is the first step of the migration (section 5),
+kept apart so that the fix stays small.
+
+**Inside Sphere, sources rather than a static library.** The INTERFACE target makes every Sphere target compile the
+library with its own flags: the MSVC runtime, the sanitizers, `_NIGHTLYBUILD`, the warning set. A static library
+would need its flags kept in step with every Sphere configuration. The standalone build is an ordinary static
+library with its own `/W4 /WX` or `-Werror` set.
+
+**`BinaryFile` on `FILE*`, positioned reads behind a mutex.** On Windows it uses `_fsopen(..., _SH_DENYWR)`, the same
+sharing as `CSFile`'s `OF_SHARE_DENY_WRITE`, and `_fseeki64`. Elsewhere it uses `fseeko` with a 64-bit `off_t`.
+`pread`/`ReadFile` with an offset would make the mutex unnecessary, but they need per-platform code. Memory mapping
+would give zero-copy reads, but a 32-bit address space cannot map every map of a server. Both can come later
+behind the same `read_at`.
+
+**Dialects are explicit.** The Kingdom Reborn `MultiCollection.uop` lacks the `flag2` byte. The caller names the
+dialect: guessing it from a failed decode would turn a corrupt file into a wrong decode.
+
+## 4. Audit: the client files Sphere reads at runtime, and their newer variants
+
+Starting from the `VERFILE_*` list (`src/game/uo_files/uofiles_enums.h`), the mask `CServerConfig::Load` opens,
+and `src/game/uo_files`:
+
+| File | Sphere reads it in | Newer variant | Decision |
+|---|---|---|---|
+| `mapN.mul` / `mapNLegacyMUL.uop` | `CUOInstall::OpenFiles`, `CServerMapBlock::Load` | the version 5 UOP, with empty slots in its table (2026 CC map0/map1) | Added (`MapUopFile`). Sphere dispatches version 5 to it. Its old parser stays for version 4. |
+| `staidxN.mul` / `staticsN.mul` | `CServerStaticsBlock::LoadStatics` | none: the 2026 Classic Client still ships and updates them | Nothing to add. |
+| `mapdifN`, `mapdiflN`, `stadifN`, `stadiflN`, `stadifiN` | `CServerMapDiffCollection::LoadMapDiffs` (UseMapDiffs) | none: the clients stopped applying the diffs at 6.0.14.3; 7.0 clients still ship stale stadif files | Nothing to add. |
+| `tiledata.mul` | `CUOTiledata::Load` (whole, at start-up) | `tileart.uop`, the Enhanced Client's tile properties, which the Classic Clients ship too (7.0.20 to 2026); but the Classic Client still ships `tiledata.mul` and updates it | Nothing to add now (borderline: an install without `tiledata.mul`). |
+| `multi.idx` / `multi.mul` | `CUOMulti::Load` | `MultiCollection.uop`: the 2024 and 2026 multi.mul are the same file, and the newer multis are only in the UOP | Added (`MultiCollectionFile`, `MultiFiles`). |
+| `verdata.mul` | `CVerDataMul` | none: no current client ships it | Nothing to add. |
+| `hues.mul` | listed in `VERFILE_*`, but not in the mask `OpenFiles` is called with | - | Not read. |
+| `mobtypes.txt` | `CUOMobTypes` (UseMobTypes) | still a text file in the 2026 client | Borderline (an optional feature): left out. |
+| `doors/misc/floors/teleprts/roof/walls/stairs.txt` | `CItemMultiCustom::LoadValidItems` (house design) | `housing.bin` in `MultiCollection.uop`, a binary form of the same 7 tables; the Classic Client still ships the txt files, the Enhanced Client and Kingdom Reborn ship only `housing.bin` | Borderline: `housing.bin` is read raw (`read_housing`), not decoded. Its layout is analysed below. |
+| art, gumps, animations, sounds, textures, light, EC facets | never read by the server | - | Out of scope. |
+
+`housing.bin` (zlib, about 41 KB): `u32 tile_type_count`, then per tile type `u32 tile_type`, `u32 piece_count`,
+then per piece `u32 category, group, feature_mask, tooltip_cliloc` and three lists, each `u32 n` then n pairs
+`{u32 slot, u32 id}`: solid tiles, multis, window tiles. The file is consumed exactly. The 2024 client's has 7 tile
+types (the 7 txt tables), 424 pieces, 3567 tile references and 74 multi references (UODynamapper,
+`docs/client_research/ghidra-housing/results/uosa_housing.md`). Decoding it would let Sphere's house designer run
+on an install without the txt files. Which source wins when both exist would need a decision, as for the multis.
+
+## 5. Migration plan
+
+Each step moves one reader. Every step keeps Sphere's behaviour, except the changes listed with it, each in the
+Changelog. Each step is tested the way the multis and the maps were: a copy of the old Sphere reader is the oracle
+in `tests/src/t_UOFiles.cpp`, on hand-made files and, gated, on every record of the real clients (7.0.50, 2024,
+2026, and a pre-High Seas install where the step reads one).
+
+### Step 1. Map terrain from UOP packages: the rest of it
+
+Today `CUOInstall` keeps, besides the open `CSFile`, a 256 x 256 `MapAddress` table (1 MB, static) that
+`CServerMapBlock::Load` scans linearly for every block it loads. The block offset is also kept in a `dword`.
+
+- Moves: the table and its scan. `CUOInstall` holds one `uofiles::MapUopFile` per UOP map, and
+  `CServerMapBlock::Load` calls `read_block(uiBlockIndex, m_Terrain bytes, err)` instead of seeking the `CSFile`.
+  The version 4 path goes too, once a real version 4 map has been cross-checked (`MapUopFile` already reads
+  version 4 packages in the tests).
+- API: `MapUopFile::open(path, map, err)`, `read_block(block, span<uint8_t, 196>, err)`, `block_count()`
+  (to check against the map size from the ini; a smaller file is logged at start-up instead of failing at the
+  first missing block).
+- Sphere keeps: the map numbering and sizes (`CUOMapList`), the diffs, the block cache, `CUOMapMeter` and
+  `CUOMapBlock`, which are the bytes `read_block` fills.
+- Gains: no 1 MB table, a constant-time lookup instead of up to 256 comparisons per block load, 64-bit offsets.
+
+### Step 2. Map terrain from `mapN.mul`
+
+- Moves: the seek and read of `CServerMapBlock::Load` for MUL maps.
+- API: `MapMulFile` with the same `read_block`/`block_count`, and a `MapTerrain` that holds one of the two, so
+  that `CServerMapBlock::Load` has a single call. `mapN.mul` stays first when both exist, as today.
+
+### Step 3. Statics
+
+- Moves: `CServerStaticsBlock::LoadStatics` (the `staidxN.mul` record, then the `staticsN.mul` records).
+- API: `StaticsFile::open(idx, mul, err)`, `read_block(block, std::vector<StaticRecord>&, err)`. `StaticRecord` is
+  the 7-byte record (`u16 tile, u8 x, u8 y, i8 z, u16 hue`) decoded field by field into an aligned POD, since
+  a 7-byte struct cannot be static_asserted portably without packing.
+- Keep `staidx` on demand, a 12-byte positioned read per block (see the risks). Sphere keeps
+  `CUOStaticItemRec`, and the adapter converts the records.
+
+### Step 4. Map diffs (UseMapDiffs)
+
+- Moves: the reading half of `CServerMapDiffCollection::LoadMapDiffs`, which reads the block lists of
+  `mapdifl`/`stadifl` and the data of `mapdif`/`stadifi`/`stadif`.
+- API: `MapDiffFiles::open(...)`, returning `{block id, terrain offset}` and `{block id, statics index}` lists.
+  Sphere keeps the diff collection, its lookup, and the setting.
+- Low priority: no client applies the diffs since 6.0.14.3.
+
+### Step 5. `tiledata.mul`
+
+- Moves: `CUOTiledata::Load` (read whole at start-up) and the layout detection by file size
+  (`DetectMulVersions`, High Seas at 3188736 bytes and more).
+- API: `TileData::open(path, layout, err)` with `terrain(id)` and `item(id)` as POD records (u64 flags in both
+  layouts). Sphere keeps `CUOTerrainInfo`/`CUOItemInfo` and the verdata tiledata patches until step 6.
+- Later, the same API over `tileart.uop`, if an install without `tiledata.mul` (the Enhanced Client) is wanted.
+
+### Step 6. `verdata.mul`
+
+- Moves: `CVerDataMul` (the sorted patch index) and `FindVerDataBlock`.
+- API: `VerData::open(path, err)` and `find(file_id, block)`, with the standard file ids (multi.mul is 14).
+  `MultiFiles` and `TileData` take an optional `const VerData*` and apply its patches, including the multi.idx
+  entries marked with bit 31.
+- Behaviour change, to decide first: Sphere's `VERFILE_MULTI` is 0x0B, which verdata uses for `gumpidx.mul`
+  (section 7).
+
+### Step 7. Optional files
+
+- `mobtypes.txt`: a small text parser (`MobTypes`). Sphere keeps the setting.
+- House design: decode `housing.bin` into the same tables `CItemMultiCustom::LoadValidItems` builds from the txt
+  files, and pick which source wins.
+
+### What stays in Sphere
+
+- Finding the client: the ini `MulFiles`, the registry, the preferred paths (`FindInstall`, `OpenFile`). The library
+  takes paths.
+- What is fatal and what is a warning, and the log messages.
+- The settings: `UseMapDiffs`, `UseMobTypes`, the map list (`CUOMapList`).
+- The caches (map blocks, `CUOMulti`), the script-visible structures (`CUOMapMeter`, `CUOStaticItemRec`,
+  `CUOItemTypeRec*`, `CUOMultiItemRec_HS`), and the blocking and pathing code built on them.
+
+## 6. Risks
+
+**Behaviour.** A migrated reader must give the same bytes as the old one wherever the old one was right. The oracle
+is a copy of the old reader, run over every record of real clients, not only the hand-made files. Where the old
+reader is wrong (section 7), the new one differs on purpose. Each such difference is a Changelog entry, and the
+old behaviour is kept until it is decided. The multi.mul layout is the example: Sphere's detection is still the
+one used.
+
+**Start-up time.** Measured so far, Nightly build, best of 15 or 30 rounds:
+
+| | Old | New |
+|---|---|---|
+| Open `multi.idx`/`multi.mul` | 0.07 ms | 0.15 ms |
+| Load all 16384 multi ids | 50-58 ms | 1.2 ms |
+| Load the 800 multis with data | 1.0 ms | 0.49 ms |
+| Read the tables of the six map packages | 3.3 ms | 0.43 ms |
+
+`MultiCollection.uop` alone opens in about 0.2 ms, and its 862 multis load in 14.5 ms (zlib). Steps 3 and 5 are the
+ones to watch: tiledata is read whole at start-up today, and statics are the most frequent reads at run time.
+
+**Memory.** Today: 8 bytes per multi.idx entry (68 KB), 40 bytes per MultiCollection entry (35 KB), the per-thread
+buffers, and about 6 KB per map package while its table is read. Step 1 frees Sphere's 1 MB `m_UopMapAddress`.
+Reading `staidx` whole would cost about 9 MB for the six maps of the 2026 client (1.17 million blocks, 8 bytes
+each), against nothing today. So step 3 keeps it on demand, unless measurement shows a gain that justifies the
+memory.
+
+**Threads.** `BinaryFile` serializes its positioned reads with a mutex: a seek and a read on a shared `FILE*`.
+Sphere reads the client files from the main thread, so there is no contention, but every read pays the lock. If
+that shows in a profile, `pread`/`ReadFile` with an offset can replace the mutex without changing the API.
+
+**Windows, MSVC and MinGW.** The library is clean under GCC and Clang with `-Wconversion -Wshadow -Wpedantic
+-Werror`, and every narrowing is an explicit cast. MinGW-w64 (GCC 16) builds it, and its tests pass under Wine.
+It has not been built with MSVC here, so `/W4 /WX` (C4267, C4244, C4996) is still to be checked by the CI.
+Paths are narrow strings: `_fsopen` takes them in the ANSI code page, as `CSFile` does, so a path that is not
+ASCII behaves as it does today. UTF-8 paths would need `_wfsopen` and a conversion. The 64-bit seeks use
+`_fseeki64`.
+
+**Apple Clang.** The library uses C++20 features that Apple Clang 15 and later support: `std::span`,
+`std::endian`, and `std::filesystem` (tests only). It avoids `std::format`, `std::expected` and ranges, whose
+library support in Apple Clang came later. The doctest messages that stream std types include `<ostream>`.
+
+**Big-endian hosts.** The field readers are endian-independent. The only whole-struct copy (16-byte High Seas
+multi records) is guarded by `std::endian::native == std::endian::little`, and falls back to the field reader
+otherwise.
+
+## 7. Issues found in Sphere's readers (not fixed, except where noted)
+
+1. **Map UOP tables with empty slots.** The old parser counts the declared entries down on every slot, the empty ones
+   too, and misses the last chunks. `CServerMapBlock::Load` then reads their blocks at `block * 196`. On the 2026
+   Classic Client, map0 misses chunks 109-111 and map1 misses chunks 28, 29 and 109-111: the server answers
+   `SERV.MAP(7000,1000,0,0).TERRAIN` with `0fb00` and logs "invalid id 0xfb00", where the file has terrain 04,
+   z -15. Fixed for version 5 by this library. The version 4 path still has it.
+2. **The verdata file id of multi.mul.** `VERFILE_MULTI` is 0x0B, the verdata id of `gumpidx.mul`, while multi.mul
+   is 0x0E (UO SDK, uocf `verdata.rs`). A verdata multi patch (file 0x0E) is never applied. A gump index patch
+   (file 0x0B) whose block number is a multi id is read as that multi. Repro: a verdata.mul with one entry
+   `{file 0x0E, block 0x64}`, and multi 0x64 loads from multi.mul. No current client ships verdata.
+3. **A failed multi.mul read keeps the record count.** `CUOMulti::Load` returns 0 when `ReadMulData` fails, but
+   keeps `m_iItemQty` and the `new[]` array uninitialized. `GetItemCount()` then returns garbage components.
+   Repro: a multi.idx entry whose offset is past the end of multi.mul. The adapter now zeroes the components.
+4. **A length that is not a whole number of records.** `CUOMulti::Load` allocates `length / record size` records
+   and reads `length` bytes into them. The `ASSERT` stops this in Debug and Nightly builds. In Release builds it
+   is a heap overflow. Repro: a High Seas multi.idx entry of length 20. The adapter reads whole records only.
+5. **The High Seas multi layout is decided from entry 0 only.** If multi 0 has no data, `ReadMulIndex` fails and a
+   High Seas multi.mul is read as 12-byte records. Repro: a High Seas multi.idx with entry 0 `{0xFFFFFFFF, 0}`
+   and entry 1 of 32 bytes: multi 1 loads as 2 shifted 12-byte records. An entry 0 of 48 bytes in a pre-High
+   Seas file is misread the other way. The comment in `DetectMulVersions` notes the risk.
+6. **More than 256 map chunks.** The old parser writes `m_UopMapAddress[index][x]` for every matching
+   `x < declared count`, so a package with more than 256 chunks writes into the next map's row. Repro: a
+   hand-made map package with 257 chunks. The version 5 path caps the chunks and logs the excess.
+7. **32-bit offsets.** `CServerMapBlock::Load` keeps the block offset in a `dword`, the old UOP parser seeks with
+   `(int)`, and `ReadMulIndex` computes `(int)(id * 12)`. A file over 2 GB would be misread. The real files are far
+   from that (map0 is about 90 MB).
