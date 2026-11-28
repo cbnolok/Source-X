@@ -4,6 +4,7 @@
 #include "../../../src/common/common.h"
 #include <cstddef>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -99,6 +100,29 @@ public:
     {
         _uiPos += uiBytes;
         return *this;
+    }
+    // An ASCII string in a field of that length: the characters before the first zero.
+    std::string String(size_t uiFieldLength)
+    {
+        std::string s;
+        bool fEnded = false;
+        for (size_t i = 0; i < uiFieldLength; ++i)
+        {
+            const char c = char(Byte());
+            fEnded = fEnded || (c == '\0');
+            if (!fEnded)
+                s.push_back(c);
+        }
+        return s;
+    }
+
+    size_t GetPosition() const noexcept
+    {
+        return _uiPos;
+    }
+    size_t GetRemaining() const noexcept
+    {
+        return (_uiPos < _vData.size()) ? (_vData.size() - _uiPos) : 0;
     }
 };
 

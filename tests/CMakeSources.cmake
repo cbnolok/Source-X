@@ -10,6 +10,8 @@ set(SPHERE_TESTS_SOURCES
     tests/src/t_CFakeClient.cpp
     tests/src/fixture/CTestEngine.cpp
     tests/src/fixture/CFakeClient.cpp
+    tests/src/fixture/CTestPacketLengths.cpp
+    tests/src/fixture/CTestScopes.cpp
 )
 source_group(tests FILES ${SPHERE_TESTS_SOURCES})
 
