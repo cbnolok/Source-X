@@ -373,7 +373,9 @@ otherwise.
    `{file 0x0E, block 0x64}`, and multi 0x64 loads from multi.mul. No current client ships verdata.
 3. **A failed multi.mul read keeps the record count.** `CUOMulti::Load` returns 0 when `ReadMulData` fails, but
    keeps `m_iItemQty` and the `new[]` array uninitialized. `GetItemCount()` then returns garbage components.
-   Repro: a multi.idx entry whose offset is past the end of multi.mul. The adapter now zeroes the components.
+   Repro: a multi.idx entry whose offset is past the end of multi.mul. Fixed (fix/multi-mul-load): such a multi has
+   no components, as a missing one, read from multi.mul (`CUOMultiSource::Read`) or from verdata.mul (`CUOMulti`).
+   The alternative, the record count with zeroed components, puts that many tile 0 parts at the multi's center.
 4. **A length that is not a whole number of records.** `CUOMulti::Load` allocates `length / record size` records
    and reads `length` bytes into them. The `ASSERT` stops this in Debug and Nightly builds. In Release builds it
    is a heap overflow. Repro: a High Seas multi.idx entry of length 20. The adapter reads whole records only.

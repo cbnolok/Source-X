@@ -633,7 +633,12 @@ size_t CUOMulti::Load(MULTI_TYPE id)
 
 		ASSERT((sizeof(m_pItems[0]) * m_iItemQty) >= Index.GetBlockLength());
 		if (!g_Install.ReadMulData(VERFILE_MULTI, Index, static_cast <CUOMultiItemRec_HS *>(m_pItems)))
+		{
+			// No components, as for a missing multi.
+			g_Log.EventError("Can't read the multi 0%x from verdata.mul.\n", (uint)id);
+			Release();
 			return 0;
+		}
 		break;
 
 	case VERFORMAT_ORIGINAL: // old format (CUOMultiItemRec)
@@ -646,7 +651,9 @@ size_t CUOMulti::Load(MULTI_TYPE id)
 		ASSERT((sizeof(pItems[0]) * m_iItemQty) >= Index.GetBlockLength());
 		if (!g_Install.ReadMulData(VERFILE_MULTI, Index, static_cast <CUOMultiItemRec *>(pItems)))
 		{
+			g_Log.EventError("Can't read the multi 0%x from verdata.mul.\n", (uint)id);
 			delete[] pItems;
+			Release();
 			return 0;
 		}
 

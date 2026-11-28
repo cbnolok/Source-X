@@ -59,8 +59,8 @@ public:
     const uofiles::MulIndexEntry* GetMulIndexEntry(MULTI_TYPE id) const noexcept;
 
     // Reads a multi: *ppItems receives a new[] array of *piQty components (nullptr and 0 when no file has it).
-    //  When the file has the multi but its data can't be read, the error is logged and fFailed is set; reading multi.mul,
-    //  *piQty is still the number of records of its index entry, with zeroed components (as CUOMulti kept it).
+    //  When the file has the multi but its data can't be read, the error is logged and fFailed is set, with no
+    //  components.
     Result Read(MULTI_TYPE id, CUOMultiItemRec_HS** ppItems, uint* piQty) const;
 
     // Reads housing.bin of MultiCollection.uop, the tables of the house design tool, with the feature masks as the file

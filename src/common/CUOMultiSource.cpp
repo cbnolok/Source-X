@@ -90,19 +90,10 @@ CUOMultiSource::Result CUOMultiSource::Read(MULTI_TYPE id, CUOMultiItemRec_HS** 
             return result;
 
         case uofiles::ReadStatus::failed:
-        {
+            // No components, as for a missing multi.
             result.fFailed = true;
             g_Log.EventError("Can't read the multi 0%x: %s.\n", (uint)id, err.message.c_str());
-            if (result.source == Source::Mul)
-            {
-                // As CUOMulti did: the records of the index entry, here zeroed (they were left as allocated).
-                const uofiles::MulIndexEntry* pEntry = _files.mul().index_entry(id);
-                const uint uiQty = (uint)(pEntry->data_length() / (uint)_files.mul().layout());
-                *ppItems = new CUOMultiItemRec_HS[uiQty]();
-                *piQty = uiQty;
-            }
             return result;
-        }
 
         case uofiles::ReadStatus::found:
             break;

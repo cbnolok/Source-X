@@ -219,13 +219,12 @@ TEST_CASE("CUOMultiSource: multi.mul as Sphere read it, MultiCollection.uop for 
     CHECK(multi5.uiQty == 0);
     CHECK(multi5.pItems == nullptr);
 
-    // multi.mul can't be read: the count of the index entry is kept, as CUOMulti::Load did, with zeroed components.
+    // multi.mul can't be read: no components (CUOMulti::Load kept the count of the index entry).
     const NewMulti multi3 = NewMultiLoad(source, 3);
     CHECK(multi3.result.source == CUOMultiSource::Source::Mul);
     CHECK(multi3.result.fFailed);
-    REQUIRE(multi3.uiQty == 3);
-    for (uint i = 0; i < multi3.uiQty; ++i)
-        CHECK(multi3.pItems[i].m_wTileID == 0);
+    CHECK(multi3.uiQty == 0);
+    CHECK(multi3.pItems == nullptr);
 
     // Without multi.mul, MultiCollection.uop has multi 2.
     source.Close();
