@@ -17,12 +17,15 @@
 
 namespace
 {
-    // A version of each cipher (CTestClientCrypt.h), at its ends.
+    // A version of each cipher (CTestClientCrypt.h), at its ends. Not 1.26.0 and 1.26.0a: their Blowfish keeps the
+    //  first key, the server takes the second one.
     constexpr dword kdwEncryptedVersions[] = {
-        1'26'00'00,     // Blowfish, the first.
+        1'26'00'02,     // 1.26.0b: Blowfish from the second key, the next one later than a login.
+        1'26'01'00,     // Blowfish, the first that changes the key as the server does.
         1'26'04'00,     // Blowfish; the last client without the version request (0xBD).
-        2'00'00'00,     // Blowfish, the last.
-        2'00'01'00,     // Blowfish then Twofish.
+        2'00'00'02,     // 2.0.0b: Blowfish, the last.
+        2'00'00'03,     // 2.0.0c: Blowfish then Twofish, the first.
+        2'00'03'02,     // 2.0.3b: Blowfish then Twofish, the last.
         2'00'04'00,     // Twofish, the first.
         4'00'06'00,     // Twofish: the 4.0.6 client of the addresses cited by the fixture (gold_client.exe).
         CFakeClient::kdwDefaultVersion,     // Twofish, 7.0.45.65.
@@ -96,7 +99,7 @@ TEST_SUITE("Fixture encrypted login")
                 if (dwVersion > kdwLastWithoutVersion)
                     CHECK(client.GetNetState()->getReportedVersion() == dwVersion);
                 else
-                    CHECK(client.GetNetState()->getCryptVersion() == dwVersion);
+                    CHECK(client.GetNetState()->getCryptVersion() == (dwVersion / 100) * 100);
 
                 CFakeClient::CharCreation creation;
                 creation.bStartLoc = byte(start.GetIndex());

@@ -125,10 +125,15 @@ TEST_SUITE("Fixture crypt")
         CHECK(GetTestLoginCipher(1'25'37'00) == TestLoginCipher::Standard);
         CHECK(GetTestLoginCipher(7'00'45'65) == TestLoginCipher::Standard);
         CHECK(GetTestGameCipher(1'25'37'00) == TestGameCipher::Login);
-        CHECK(GetTestGameCipher(1'26'00'00) == TestGameCipher::Blowfish);
+        CHECK(GetTestGameCipher(1'26'00'00) == TestGameCipher::BlowfishOneTable);
+        CHECK(GetTestGameCipher(1'26'00'01) == TestGameCipher::BlowfishOneTable);    // 1.26.0a.
+        CHECK(GetTestGameCipher(1'26'00'02) == TestGameCipher::BlowfishLateSwitch);  // 1.26.0b.
+        CHECK(GetTestGameCipher(1'26'01'00) == TestGameCipher::Blowfish);
         CHECK(GetTestGameCipher(2'00'00'00) == TestGameCipher::Blowfish);
-        CHECK(GetTestGameCipher(2'00'00'24) == TestGameCipher::BlowfishTwofish);    // 2.0.0x.
-        CHECK(GetTestGameCipher(2'00'03'00) == TestGameCipher::BlowfishTwofish);
+        CHECK(GetTestGameCipher(2'00'00'02) == TestGameCipher::Blowfish);            // 2.0.0b.
+        CHECK(GetTestGameCipher(2'00'00'03) == TestGameCipher::BlowfishTwofish);     // 2.0.0c.
+        CHECK(GetTestGameCipher(2'00'00'24) == TestGameCipher::BlowfishTwofish);     // 2.0.0x.
+        CHECK(GetTestGameCipher(2'00'03'02) == TestGameCipher::BlowfishTwofish);     // 2.0.3b.
         CHECK(GetTestGameCipher(2'00'04'00) == TestGameCipher::Twofish);
     }
 
@@ -226,7 +231,7 @@ TEST_SUITE("Fixture crypt")
         // The bytes a client sends for zeros, with the seed 0x7F000001: POL's BlowFish, TwoFish, and both, read them back
         //  as zeros. Blowfish after the trigger takes the next table; Twofish encrypts its table again each 256 bytes.
         constexpr dword kdwSeed = 0x7F000001;
-        SUBCASE("Blowfish, 1.26.0 to 2.0.0")
+        SUBCASE("Blowfish, 1.26.1 to 2.0.0b")
         {
             std::vector<byte> v(21052, 0);
             CTestClientCipher cipher(1'26'04'00, kdwSeed, true);
@@ -244,12 +249,54 @@ TEST_SUITE("Fixture crypt")
             CHECK(ToHex(v.data(), 16) == "b31dd95046c764887de83057ed456ffc");
             CHECK(ToHex(v.data() + 256, 16) == "503b426cc5430ea3f316950c01c634ae");
         }
-        SUBCASE("Blowfish then Twofish, 2.0.0x to 2.0.3")
+        SUBCASE("Blowfish then Twofish, 2.0.0c to 2.0.3")
         {
             std::vector<byte> v(16, 0);
             CTestClientCipher cipher(2'00'01'00, kdwSeed, true);
             cipher.Encrypt(v.data(), v.size());
             CHECK(ToHex(v.data(), v.size()) == "b728dc01ae8648663cfdb8a35eb61c97");
+        }
+    }
+
+    TEST_CASE("The Blowfish of the first 1.26 clients, from their code")
+    {
+        // The keystream from the tables of client_1.26.0.exe (the keys at 0x004e0418, the seeds at 0x004e04b0 and
+        //  0x004e0640, 16 bytes apart: the first 8 of each are the seed), by the Blowfish of a library in 64-bit CFB
+        //  (Python's cryptography): the bytes the client sends for zeros.
+        constexpr dword kdwSeed = 0x7F000001;
+        SUBCASE("1.26.0 and 1.26.0a: the first key, never another")
+        {
+            // 0x004b00d9 builds the object of the connection with the table 0; the send (0x004affe0) never takes
+            //  another. 1.26.0a does the same.
+            for (const dword dwVersion : {1'26'00'00u, 1'26'00'01u})
+            {
+                CAPTURE(dwVersion);
+                std::vector<byte> v(21052, 0);
+                CTestClientCipher cipher(dwVersion, kdwSeed, true);
+                cipher.Encrypt(v.data(), 100);
+                cipher.Encrypt(v.data() + 100, v.size() - 100);
+                CHECK(ToHex(v.data(), 16) == "cafd51656f231f05060b60c49538e6b1");
+                CHECK(ToHex(v.data() + 21036, 16) == "871cf9214e98478ae9342cc4d20ec07d");     // The same key.
+            }
+        }
+        SUBCASE("1.26.0b: the next key after the send that reaches the trigger, from the first seeds")
+        {
+            // 0x004b0ac0, after send(): the bytes sent are counted; from 0x522C the count goes back to 0 and
+            //  0x0040e6b0(1, (table + 3) % 11) takes the next key with the seed of the first set (1.26.1 takes the
+            //  second, in the middle of a send). The bytes of the send that passes the trigger keep the old key.
+            std::vector<byte> v(21016, 0);
+            CTestClientCipher cipher(1'26'00'02, kdwSeed, true);
+            cipher.Encrypt(v.data(), 21000);
+            cipher.Encrypt(v.data() + 21000, 16);   // Still below the trigger: the same key.
+            CHECK(ToHex(v.data(), 16) == "04350551e8412cee411588f4b3f3736b");
+            CHECK(ToHex(v.data() + 21000, 16) == "9ede0383e4fca1ae7394499f9e60e955");
+
+            std::vector<byte> vPassing(36, 0);      // 21052 bytes sent in all: past the trigger, in this send.
+            cipher.Encrypt(vPassing.data(), vPassing.size());
+            std::vector<byte> vNext(16, 0);
+            cipher.Encrypt(vNext.data(), vNext.size());
+            CHECK(ToHex(vPassing.data() + 20, 16) == "618eaadb33f4c009e1061382a8c2c86d");    // 21036: the old key.
+            CHECK(ToHex(vNext.data(), 16) == "9f95b798bec0d908ba4011f92fbe937c");    // The table 4, the first seed.
         }
     }
 }
