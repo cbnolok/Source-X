@@ -51,8 +51,8 @@ including uocf's fallbacks: a Mythic payload inside a zlib stream or not, a zlib
 uocf trusts the lengths; the library also checks that a nonzero zlib+BWT stage header (length ^ 0x8E2C9A3D) and
 the entry's size field agree with the decoded length, so that a corrupt entry fails instead of giving a short or
 long payload. The size field may be the decoded length (uocf's writer) or the stage length (the clients'). Every
-reader that takes payloads from a package (the multis, `housing.bin`) goes through `UopPackage::read`, so each
-takes any codec. The alternative, reading only the codecs found in the files Sphere reads today (zlib, and
+reader that takes payloads from a package (the multis, `housing.bin`, the compressed map chunks) goes through
+`UopPackage::read`, so each takes any codec. The alternative, reading only the codecs found in the files Sphere reads today (zlib, and
 none for the maps), was set aside: the 2026 clients moved three packages to zlib+BWT, and the next ones may follow.
 
 What the client files use (every package of the 7.0.20, 7.0.50, 2024 and 2026 Classic Clients, the 2024 and 2026
@@ -107,9 +107,19 @@ Clients all ship version 5 map packages. `MapUopFile` reads version 4 too, but n
 cross-check, so Sphere keeps its parser for version 4. When uofiles fails on a version 5 file, Sphere logs the
 error and the old parser reads the file, as before.
 
-**Strict map open.** The entries must be exactly the chunks 0 to n-1, each uncompressed and of 1 to 4096 whole
-blocks. Anything else fails the open, so that the map has no holes. A permissive reader would mask problems like
-the one found: blocks silently read from the wrong place.
+**Strict map open.** The entries must be exactly the chunks 0 to n-1, each of 1 to 4096 whole blocks. Anything
+else fails the open, so that the map has no holes. A permissive reader would mask problems like the one found:
+blocks silently read from the wrong place.
+
+**Compressed map chunks: decoded whole, the last four kept.** No client compresses its map chunks, and their blocks
+are read in place, 196 bytes at a time. A chunk stored with a codec cannot be read in place, so `read_block` decodes
+it whole (802816 bytes for a full chunk) and keeps it in a cache of four chunks, which `MapUopFile` allocates only
+for a package with a compressed chunk. Sphere loads the blocks around the players, and a chunk is 8 block columns
+of a 512-block-high map, so the blocks of an area come from one or two chunks. The decoded length of a chunk is
+checked when it is decoded; the last chunk is decoded at the open, since its length is the size of the map. The
+alternatives: decoding every compressed chunk at the open would check them all up front, but cost the time of
+decoding the whole map (90 MB for map0) at every start-up; keeping them all decoded would cost that memory. The
+cache takes a mutex, so the reads of compressed chunks from several threads take turns, decoding included.
 
 **The adapter fills Sphere's table.** `ReadMapUopAddresses` writes `m_UopMapAddress`, the table `CServerMapBlock::Load`
 already scans, and drops the library object. Replacing that table is the first step of the migration (section 5),

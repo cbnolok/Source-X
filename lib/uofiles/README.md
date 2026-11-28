@@ -12,7 +12,7 @@ What it reads today:
 | `multi.idx` / `multi.mul` | `multi.h` (`MulMultiFile`) | 12- and 16-byte (High Seas) records, layout given or detected. |
 | `MultiCollection.uop` | `multi.h` (`MultiCollectionFile`) | Classic/Enhanced Client and Kingdom Reborn dialects; `housing.bin` read raw. |
 | Both multi sources | `multi.h` (`MultiFiles`) | One call; `multi.mul` first by default. |
-| `mapNLegacyMUL.uop` | `map.h` (`MapUopFile`) | The terrain blocks, by chunk, versions 4 and 5. |
+| `mapNLegacyMUL.uop` | `map.h` (`MapUopFile`) | The terrain blocks, by chunk, versions 4 and 5; compressed chunks decoded and cached. |
 
 Every reader opens its file by reading only its index (or UOP entry table) and reads the records on demand.
 
