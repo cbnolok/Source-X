@@ -230,6 +230,7 @@ CCrypto::CCrypto()
 	m_ConnectType = CONNECT_NONE;
 	tf_position = 0;
 	m_gameTable = 0;
+	m_fGameOneTable = false;
 	m_gameBlockPos = 0;
 	m_gameStreamPos = 0;
 	m_md5_position = 0;
@@ -632,6 +633,7 @@ bool CCrypto::GameCryptStart( dword dwIP, const byte * pEvent, uint inLen )
 	SetConnectType( CONNECT_GAME );
 
 	bool bOut = false;
+	m_fGameOneTable = false;
 
     // Auto-detect if the encryption is BFISH, BTFISH or TFISH
 	for ( uint i = ENC_NONE; i <= ENC_TFISH; ++i )
@@ -661,6 +663,24 @@ bool CCrypto::GameCryptStart( dword dwIP, const byte * pEvent, uint inLen )
             }
 		}
 	}
+
+    // The Blowfish of the first 1.26.0 clients (1.26.0 and 1.26.0a): from the first table, never switched to the next one
+    //  (client_1.26.0.exe: the cipher built at 0x004b00d9 takes the table 0, and its send at 0x004affe0 never changes it).
+    if (!bOut)
+    {
+        SetEncryptionType(ENC_BFISH);
+        m_fGameOneTable = true;
+        InitBlowFish();
+        if (!Decrypt( pRaw.get(), pEvent, MAX_BUFFER, inLen ))
+        {
+            g_Log.EventError("NET-IN: GameCryptStart failed (decrypt, one table).\n");
+            return false;
+        }
+        if ( (pRaw[0] == 0x91) && (pRaw[34] == 0x00) && (pRaw[64] == 0x00) )
+            bOut = true;
+        else
+            m_fGameOneTable = false;
+    }
 
     // Auto-detect if the encryption is LOGIN (clients < 1.26.0 use as game encryption/decryption the same algorithm used for the login encryption)
     if (!bOut)

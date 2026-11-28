@@ -37,6 +37,7 @@ struct CCrypto
 private:
 	bool m_fInit;
 	bool m_fRelayPacket;
+	bool m_fGameOneTable;	// The Blowfish of 1.26.0 and 1.26.0a: the first table only (GameCryptStart).
 	dword m_iClientVersion;
 	ENCRYPTION_TYPE m_GameEnc;
 

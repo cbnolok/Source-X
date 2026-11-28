@@ -18,9 +18,10 @@
 
 namespace
 {
-    // A version of each cipher (CTestClientCrypt.h), at its ends. Not 1.26.0 and 1.26.0a: their Blowfish keeps the
-    //  first key, the server takes the second one.
+    // A version of each cipher (CTestClientCrypt.h), at its ends.
     constexpr dword kdwEncryptedVersions[] = {
+        1'26'00'00,     // 1.26.0: Blowfish of one table, the first.
+        1'26'00'01,     // 1.26.0a: Blowfish of one table, the last.
         1'26'00'02,     // 1.26.0b: Blowfish, the table switched late (the test stays below the 21036 bytes of it).
         1'26'01'00,     // 1.26.1: Blowfish, the table switched at 21036 bytes, the first.
         1'26'04'02,     // 1.26.4b: the last that reads 0xBC of 2 bytes.
@@ -78,6 +79,17 @@ namespace
         CHECK(pbIP[3] == 1);
     }
 
+    // The char of the client, at pt, makes 3 steps east (the first one turns it).
+    void CreateAndWalkFrom(CFakeClient& client, const CPointMap& pt)
+    {
+        CChar* pChar = client.GetChar();
+        REQUIRE(pChar != nullptr);
+        CHECK(client.Walk(DIR_E) == CFakeClient::WalkResult::Accepted);
+        CHECK(client.Walk(DIR_E) == CFakeClient::WalkResult::Accepted);
+        CHECK(client.Walk(DIR_E) == CFakeClient::WalkResult::Accepted);
+        CHECK(pChar->GetTopPoint().m_x == pt.m_x + 2);
+    }
+
     // A char of the client at pt, its 3 steps east (the first one turns it).
     void CreateAndWalk(CFakeClient& client, const CTestStartLocScope& start, const CPointMap& pt)
     {
@@ -87,11 +99,7 @@ namespace
         REQUIRE(pChar != nullptr);
         CHECK(pChar->GetTopPoint() == pt);
         CHECK(pChar->GetClientActive() == client.GetClient());
-
-        CHECK(client.Walk(DIR_E) == CFakeClient::WalkResult::Accepted);
-        CHECK(client.Walk(DIR_E) == CFakeClient::WalkResult::Accepted);
-        CHECK(client.Walk(DIR_E) == CFakeClient::WalkResult::Accepted);
-        CHECK(pChar->GetTopPoint().m_x == pt.m_x + 2);
+        CreateAndWalkFrom(client, pt);
     }
 }
 
@@ -144,6 +152,54 @@ TEST_SUITE("Fixture encrypted login")
                 // The season of the world entry, to a client that reads it (the keys of 1.26.4 don't tell the patch:
                 //  by the version it reported).
                 CHECK((client.CountSent(0xBC) != 0) == (dwKnown >= kdwSeasonSound));
+                CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+            }
+            CHECK(CObjBase::sm_iCount == uiObjs);
+        }
+    }
+
+    TEST_CASE("The Blowfish of an encrypted client past 21036 bytes: the server follows the table of the client")
+    {
+        // The clients of the Blowfish switch the table at 21036 bytes from the start of the stream (CTestClientCrypt.h),
+        //  but 1.26.0 and 1.26.0a, which keep one (and 1.26.0b, which switches it after the send that reaches them, with
+        //  the first seeds: the server can't see the end of a send, not checked). The client sends pings (0x73, of 2
+        //  bytes) past them, then walks.
+        CTestCryptKeysScope keys;
+        CTestRunModeScope run;
+        CTestRegionScope region(WholeMap());
+        const CPointMap pt = CTestEngine::Point(150, 150);
+        CTestStartLocScope start("fixture area", "fixture inn", pt);
+        for (const CREID_TYPE id : {CREID_MAN, CREID_WOMAN})
+            CTestEngine::CharDef(id);
+        const dword uiObjs = CObjBase::sm_iCount;
+
+        constexpr size_t kuiPings = 11'000;     // 22000 bytes.
+        constexpr size_t kuiPingsEach = 100;
+        for (const dword dwVersion : {1'26'00'00, 1'26'00'01, 1'26'01'00, 2'00'00'02, 2'00'00'03, 2'00'03'02})
+        {
+            CAPTURE(dwVersion);
+            {
+                CFakeClient client(dwVersion, CFakeClient::Unconnected{true});
+                REQUIRE(client.ConnectLogin());
+                REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
+                REQUIRE(client.ConnectGame());
+                CFakeClient::CharCreation creation;
+                creation.bStartLoc = byte(start.GetIndex());
+                REQUIRE(client.CreateChar(creation) != nullptr);
+
+                const size_t uiAnswers = client.CountSent(0x73);
+                for (size_t uiSent = 0; uiSent < kuiPings; uiSent += kuiPingsEach)
+                {
+                    std::vector<byte> vPings;
+                    for (size_t i = 0; i < kuiPingsEach; ++i)
+                    {
+                        vPings.push_back(0x73);
+                        vPings.push_back(byte(uiSent + i));
+                    }
+                    client.Receive(vPings);
+                    REQUIRE(client.CountSent(0x73) == uiAnswers + uiSent + kuiPingsEach);
+                }
+                CreateAndWalkFrom(client, pt);
                 CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
             }
             CHECK(CObjBase::sm_iCount == uiObjs);

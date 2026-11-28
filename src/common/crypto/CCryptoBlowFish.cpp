@@ -7,6 +7,7 @@
 #define CRYPT_GAMEKEY_LENGTH	6
 
 #define CRYPT_GAMETABLE_START	1
+#define CRYPT_GAMETABLE_ONLY	0	// 1.26.0 and 1.26.0a, never switched (m_fGameOneTable)
 #define CRYPT_GAMETABLE_STEP	3
 #define CRYPT_GAMETABLE_MODULO	11
 #define CRYPT_GAMETABLE_TRIGGER	21036
@@ -320,7 +321,7 @@ void CCrypto::InitBlowFish()
 	if ( !sm_fBFishTablesReady )
 		InitTables();
 
-	m_gameTable = CRYPT_GAMETABLE_START;
+	m_gameTable = m_fGameOneTable ? CRYPT_GAMETABLE_ONLY : CRYPT_GAMETABLE_START;
 	InitSeed(0);
 }
 
@@ -328,7 +329,7 @@ bool CCrypto::DecryptBlowFish( byte * pOutput, const byte * pInput, size_t outLe
 {
 	ADDTOCALLSTACK("CCrypto::DecryptBlowFish");
     size_t outputStartIdx = 0;
-	while ( (m_gameStreamPos + inLen) > CRYPT_GAMETABLE_TRIGGER)
+	while ( !m_fGameOneTable && ((m_gameStreamPos + inLen) > CRYPT_GAMETABLE_TRIGGER) )
 	{
         if (outputStartIdx >= outLen)
             return false;
