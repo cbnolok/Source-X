@@ -18,15 +18,16 @@
 namespace
 {
     // A version of each cipher (CTestClientCrypt.h), at its ends. Not 1.26.0 and 1.26.0a: their Blowfish keeps the
-    //  first key, the server takes the second one.
+    //  first key, the server takes the second one. Not the clients before 1.26.4i: the server sends them 0xBC of 3
+    //  bytes, they read 2.
     constexpr dword kdwEncryptedVersions[] = {
-        1'26'00'02,     // 1.26.0b: Blowfish from the second key, the next one later than a login.
-        1'26'01'00,     // Blowfish, the first that changes the key as the server does.
-        1'26'04'00,     // Blowfish; the last client without the version request (0xBD).
+        1'26'04'09,     // 1.26.4i: Blowfish; of the keys of 1.26.4, the last without the version request (0xBD).
         2'00'00'02,     // 2.0.0b: Blowfish, the last.
         2'00'00'03,     // 2.0.0c: Blowfish then Twofish, the first.
         2'00'03'02,     // 2.0.3b: Blowfish then Twofish, the last.
         2'00'04'00,     // Twofish, the first.
+        3'00'08'17,     // 3.0.8q: the last that reads the address of 0xA8 in the order of the packet.
+        3'00'08'19,     // 3.0.8s: the first that reads it reversed.
         4'00'06'00,     // Twofish: the 4.0.6 client of the addresses cited by the fixture (gold_client.exe).
         CFakeClient::kdwDefaultVersion,     // Twofish, 7.0.45.65.
     };
@@ -36,8 +37,12 @@ namespace
         1'25'36'00,     // Its own.
         1'25'37'00,     // The standard one, of the later clients.
     };
+    // The server doesn't send the version request to the clients of keys to 1.26.4 (CClientLog.cpp).
     constexpr dword kdwLastWithoutVersion = 1'26'04'00;
-    constexpr dword kdwReversedServerIP = 4'00'00'00;   // The order of the address in 0xA8 (CFakeClient.cpp).
+    // The order of the address in 0xA8: the clients read it reversed from 3.0.8s (CFakeClient.cpp). The login server
+    //  doesn't know the version of the client when it sends it (no version request yet, nor 0xEF before 6.0.5): it
+    //  writes it in the order of the clients from 4.0.0 (MAXCLIVER_REVERSEIP) for any.
+    constexpr dword kdwReversedServerIP = 3'00'08'19;
     constexpr dword kdwSeedWithVersion = 6'00'05'00;    // 0xEF reports the version (CFakeClient::ConnectLogin).
 
     std::string Join(const std::vector<std::string>& vLines)
@@ -75,10 +80,12 @@ TEST_SUITE("Fixture encrypted login")
                 // The server takes the encrypted clients only (UseNoCrypt=0, the default): it found the keys. The
                 //  version of the keys (without the patch: the keys don't change with it) goes with the account to the
                 //  game server.
+                const dword dwKeys = (dwVersion / 100) * 100;
                 REQUIRE(client.ConnectLogin());
-                CHECK(client.GetAccount()->m_TagDefs.GetKeyNum("clientversion") == (dwVersion / 100) * 100);
-                // The version request (0xBD), to a client that knows it and didn't report its version with the seed.
-                const bool fRequested = (dwVersion > kdwLastWithoutVersion) && (dwVersion < kdwSeedWithVersion);
+                CHECK(client.GetAccount()->m_TagDefs.GetKeyNum("clientversion") == dwKeys);
+                // The version request (0xBD), to a client of keys after 1.26.4 that didn't report its version with the
+                //  seed.
+                const bool fRequested = (dwKeys > kdwLastWithoutVersion) && (dwVersion < kdwSeedWithVersion);
                 CHECK(client.WasVersionRequested() == fRequested);
                 REQUIRE(!client.GetServerList().empty());
                 if (dwVersion >= kdwReversedServerIP)
@@ -96,10 +103,10 @@ TEST_SUITE("Fixture encrypted login")
 
                 // The game connection: the cipher of the version, found from the key of the relay.
                 REQUIRE(client.ConnectGame());
-                if (dwVersion > kdwLastWithoutVersion)
+                if (dwKeys > kdwLastWithoutVersion)
                     CHECK(client.GetNetState()->getReportedVersion() == dwVersion);
                 else
-                    CHECK(client.GetNetState()->getCryptVersion() == (dwVersion / 100) * 100);
+                    CHECK(client.GetNetState()->getCryptVersion() == dwKeys);
 
                 CFakeClient::CharCreation creation;
                 creation.bStartLoc = byte(start.GetIndex());

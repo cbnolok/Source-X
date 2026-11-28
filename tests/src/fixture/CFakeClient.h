@@ -88,7 +88,7 @@ public:
 
     // A new connection to the login server: the seed (0xEF with the version, from 6.0.4.0 as ClassicUO; the 4 bytes
     //  before) and 0x80 (the account and kpcPassword), read together by the server. The client replies to the version
-    //  request (0xBD), if its version knows it (after 1.26.4). True if the server sent the list of the servers (0xA8).
+    //  request (0xBD), if its version knows it (from 1.26.0). True if the server sent the list of the servers (0xA8).
     bool ConnectLogin(const char* pcPassword = kpcPassword);
     // 0xA0 for that entry of the list. True if the server sent the relay (0x8C): the client then leaves the login server.
     bool SelectServer(word wIndex = 1);
