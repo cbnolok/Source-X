@@ -22,6 +22,12 @@ if(${LIB_ZLIB_BUILD})
     # else find_package...
 endif()
 
+# uofiles: compiled as part of each Sphere target, with its flags (see lib/uofiles/CMakeLists.txt).
+set(UOFILES_INTERFACE_SOURCES ON)
+set(UOFILES_ZLIB_TARGET zlib)
+set(UOFILES_ZLIB_SUBDIR_HEADER ON)
+add_subdirectory(uofiles)
+
 foreach(tgt ${TARGETS})
     # Link to projects defined as interface libraries.
     target_link_libraries(
@@ -67,5 +73,18 @@ foreach(tgt ${TARGETS})
         target_link_libraries(${tgt} PRIVATE zlib)
     #endif()
     add_dependencies(${tgt} bcrypt twofish sqlite zlib)
+
+    # uofiles has no Sphere dependency: its sources skip Sphere's precompiled header, so that a missing include
+    #  shows here too. -Wconversion catches the implicit narrowing MSVC /W4 reports (C4244, C4267).
+    target_link_libraries(${tgt} PRIVATE uofiles)
+    set(uofiles_all_sources ${UOFILES_SOURCES})
+    if(UNIT_TESTING)
+        target_link_libraries(${tgt} PRIVATE uofiles_tests)
+        list(APPEND uofiles_all_sources ${UOFILES_TEST_SOURCES})
+    endif()
+    set_source_files_properties(${uofiles_all_sources} TARGET_DIRECTORY ${tgt} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    if(NOT MSVC)
+        set_source_files_properties(${UOFILES_SOURCES} TARGET_DIRECTORY ${tgt} PROPERTIES COMPILE_OPTIONS -Wconversion)
+    endif()
 
 endforeach()
