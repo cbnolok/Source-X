@@ -4073,7 +4073,8 @@ bool CServerConfig::LoadResourceSection( CScript * pScript, bool fInsertSorted )
 			m_StartDefs.ClearFree();
 			while ( pScript->ReadKey())
 			{
-				CStartLoc * pStart = new CStartLoc( pScript->GetKey());
+				// Owned here until it's added to the list: a rejected start is freed.
+				auto pStart = std::make_unique<CStartLoc>( pScript->GetKey());
 				if ( pScript->ReadKey())
 				{
 					pStart->m_sName = pScript->GetKey();
@@ -4092,7 +4093,7 @@ bool CServerConfig::LoadResourceSection( CScript * pScript, bool fInsertSorted )
                         }
 					}
 				}
-				m_StartDefs.emplace_back(pStart);
+				m_StartDefs.emplace_back(pStart.release());
 			}
 
 			return true;
