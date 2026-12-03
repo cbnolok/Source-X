@@ -116,6 +116,14 @@ namespace
     //  (The protocol docs give no order, ClassicUO reads it reversed for any version.)
     constexpr dword kdwReversedServerIP = 3'00'08'19;
     constexpr dword kdwCharListFlags = 2'00'00'00;
+    // The slots of the char list (0xA9): 5 to 4.0.2a, whatever the count (1.25.35 at 0x004705c0, 1.26.0 at 0x0048f9d0,
+    //  3.0.8q at 0x00423d90); from 4.0.3a the count, but at least 5 (0x00428890), into 5 slots in that one, 6 from 4.0.3b
+    //  (4.0.6, gold_client.exe at 0x00427ec6, clears 6 at 0x00427d63), 7 from 6.0.4.0 (6.0.14.3 at 0x004367a0): more
+    //  overwrite what follows them in the client. The bounds by a scan of the binaries of each version.
+    constexpr dword kdwCharListCount = 4'00'03'01;
+    constexpr dword kdwSixCharSlots = 4'00'03'02;
+    constexpr dword kdwSevenCharSlots = 6'00'04'00;
+    constexpr size_t kuiCharSlots = 5;
     constexpr dword kdwSeedPacket = 6'00'04'00;         // 0xEF instead of the 4 bytes of the seed (POL's docs: 6.0.5.0).
     constexpr dword kdwFourNumbers = 5'00'06'05;        // The version string has 4 numbers, not a letter for the patch.
     constexpr dword kdwRaceByte = 4'00'11'04;           // 4.0.11d: the race in the race/sex byte of 0x00.
@@ -837,7 +845,19 @@ void CFakeClient::Read(const std::vector<byte>& vPacket)
             case 0xA9:  // The char list, then the start locations, then the flags (LoginScene.ReceiveCharacterList).
             {
                 const byte bChars = reader.Byte();
-                for (byte i = 0; i < bChars; ++i)
+                size_t uiSlots = kuiCharSlots;
+                if (_dwVersion >= kdwCharListCount)
+                {
+                    uiSlots = std::max<size_t>(bChars, kuiCharSlots);
+                    const size_t uiHeld = (_dwVersion >= kdwSevenCharSlots) ? 7 :
+                        ((_dwVersion >= kdwSixCharSlots) ? 6 : kuiCharSlots);
+                    if (uiSlots > uiHeld)
+                    {
+                        Desync(vPacket, std::to_string(uiSlots) + " chars, the client holds " + std::to_string(uiHeld));
+                        break;
+                    }
+                }
+                for (size_t i = 0; i < uiSlots; ++i)
                 {
                     _charList.vNames.push_back(reader.String(30));
                     reader.Skip(30);
