@@ -317,6 +317,12 @@ void CCrypto::InitFast( dword dwIP, CONNECT_TYPE ctInit, bool fRelay)
 /*		Encryption utility methods		*/
 
 
+// The game login (0x91) of 65 bytes, decrypted: the account and the password end in a 0 (as GameCryptStart checks).
+static bool IsGameLoginPacket( const byte * pData, uint uiLen )
+{
+	return (uiLen >= 65) && (pData[0] == 0x91) && (pData[34] == 0x00) && (pData[64] == 0x00);
+}
+
 bool CCrypto::RelayGameCryptStart( byte * pOutput, const byte * pInput, uint outLen, uint inLen )
 {
 	/**
@@ -345,6 +351,30 @@ bool CCrypto::RelayGameCryptStart( byte * pOutput, const byte * pInput, uint out
             g_Log.EventError("NET-IN: RelayGameCryptStart failed (Decrypt, ClientVer < 2.00.04.0).\n");
             return false;
         }
+
+		// The Blowfish of 1.26.0 and 1.26.0a, of the keys of 1.26.0 as 1.26.0b: the first table only (GameCryptStart).
+		//  On the same connection they send 0x91 alone, with the game cipher only (client_1.26.0.exe at 0x00490590).
+		if ( (GetEncryptionType() == ENC_BFISH) && !IsGameLoginPacket(pOutput, inLen) )
+		{
+			m_fGameOneTable = true;
+			InitBlowFish();
+			if (!Decrypt(pOutput, pInput, outLen, inLen))
+			{
+				g_Log.EventError("NET-IN: RelayGameCryptStart failed (Decrypt, one table).\n");
+				return false;
+			}
+			if ( !IsGameLoginPacket(pOutput, inLen) )
+			{
+				// Neither: the table of the later clients, as before.
+				m_fGameOneTable = false;
+				InitBlowFish();
+				if (!Decrypt(pOutput, pInput, outLen, inLen))
+				{
+					g_Log.EventError("NET-IN: RelayGameCryptStart failed (Decrypt, ClientVer < 2.00.04.0).\n");
+					return false;
+				}
+			}
+		}
         return true;
 	}
 

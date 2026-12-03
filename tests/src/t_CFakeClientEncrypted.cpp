@@ -44,7 +44,9 @@ namespace
     // The clients that keep their connection for the game server when it has the address of the login server, checked
     //  (CFakeClient::Unconnected::fSameAddress).
     constexpr dword kdwSameAddressVersions[] = {
-        1'26'00'02,     // 1.26.0b.
+        1'26'00'00,     // 1.26.0: Blowfish of one table.
+        1'26'00'01,     // 1.26.0a: Blowfish of one table, the last.
+        1'26'00'02,     // 1.26.0b: Blowfish, the table switched late, of the same keys.
     };
     // The version request (0xBD), known from 1.26.0: client_1.26.0.exe answers it (its packet dispatcher at 0x004b0f70
     //  calls 0x00496230).
@@ -293,22 +295,34 @@ TEST_SUITE("Fixture encrypted login")
     TEST_CASE("The relay of an encrypted client to the address of the login server: 0x91 on the same connection")
     {
         // The client keeps its connection, and sends 0x91 alone, with the game cipher: the server decrypts it as the
-        //  first packet after the relay (CCrypto::RelayGameCryptStart).
+        //  first packet after the relay (CCrypto::RelayGameCryptStart), with the table of the client, then the rest of
+        //  the stream: the char walks.
         CTestCryptKeysScope keys;
         CTestRunModeScope run;
-        CTestStartLocScope start("fixture area", "fixture inn", CTestEngine::Point(150, 150));
+        CTestRegionScope region(WholeMap());
+        const CPointMap pt = CTestEngine::Point(150, 150);
+        CTestStartLocScope start("fixture area", "fixture inn", pt);
+        for (const CREID_TYPE id : {CREID_MAN, CREID_WOMAN})
+            CTestEngine::CharDef(id);
+        const dword uiObjs = CObjBase::sm_iCount;
 
         for (const dword dwVersion : kdwSameAddressVersions)
         {
             CAPTURE(dwVersion);
-            CFakeClient client(dwVersion, CFakeClient::Unconnected{true, true});
-            REQUIRE(client.ConnectLogin());
-            REQUIRE(!client.GetServerList().empty());
-            REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
-            REQUIRE(client.ConnectGame());
-            REQUIRE(client.GetCharList().vStarts.size() > start.GetIndex());
-            CHECK(client.GetCharList().vStarts[start.GetIndex()].sName == "fixture inn");
-            CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+            {
+                CFakeClient client(dwVersion, CFakeClient::Unconnected{true, true});
+                REQUIRE(client.ConnectLogin());
+                REQUIRE(!client.GetServerList().empty());
+                REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
+                REQUIRE(client.ConnectGame());
+                CHECK(client.GetNetState()->getCryptVersion() == (dwVersion / 100) * 100);
+                CHECK(client.GetNetState()->getReportedVersion() == dwVersion);
+                REQUIRE(client.GetCharList().vStarts.size() > start.GetIndex());
+                CHECK(client.GetCharList().vStarts[start.GetIndex()].sName == "fixture inn");
+                CreateAndWalk(client, start, pt);
+                CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+            }
+            CHECK(CObjBase::sm_iCount == uiObjs);
         }
     }
 
