@@ -653,23 +653,35 @@ void CVerDataMul::Load(CSFile & file)
 	if (!file.IsFileOpen())		// T2a might not have this.
 		return;
 
+	// A dword count of patches, then the patches. A read shorter than asked is an error: no patch is left zeroed.
 	file.SeekToBegin();
-	dword dwQty;
-	if (file.Read(static_cast<void *>(&dwQty), sizeof(dwQty)) <= 0)
+	dword dwQty = 0;
+	if (file.Read(static_cast<void *>(&dwQty), (int)sizeof(dwQty)) != (int)sizeof(dwQty))
 	{
 		throw CSError(LOGL_CRIT, CSFile::GetLastError(), "VerData: Read Qty");
 	}
 
-	Unload();
-	m_Data.resize(dwQty);
-
-	if (file.Read(static_cast<void *>(m_Data.data()), dwQty * sizeof(CUOVersionBlock)) <= 0)
+	// The count comes from the file: it's bounded by the file's size before anything is allocated for it.
+	const int iFileLength = file.GetLength();
+	const size_t uiMaxQty = (iFileLength > (int)sizeof(dwQty))
+		? ((size_t)iFileLength - sizeof(dwQty)) / sizeof(CUOVersionBlock)
+		: 0;
+	if (dwQty > uiMaxQty)
 	{
-		throw CSError(LOGL_CRIT, CSFile::GetLastError(), "VerData: Read");
+		throw CSError(LOGL_CRIT, 0, "VerData: more patches than the file holds");
 	}
 
-	if (dwQty <= 0)
+	Unload();
+	if (dwQty == 0)
 		return;
+
+	m_Data.resize(dwQty);
+	const int iDataLength = (int)(dwQty * sizeof(CUOVersionBlock));	// Within the file's length, an int.
+	if (file.Read(static_cast<void *>(m_Data.data()), iDataLength) != iDataLength)
+	{
+		Unload();
+		throw CSError(LOGL_CRIT, CSFile::GetLastError(), "VerData: Read");
+	}
 
 	// Now sort it for fast searching.
 	// Make sure it is sorted.

@@ -56,6 +56,7 @@ public:
     ///@}
 
 } PACK_NEEDED;
+static_assert(sizeof(CUOVersionBlock) == 20, "CVerDataMul::Load reads the verdata.mul patches into this struct");
 
 
 // Turn off structure packing.
