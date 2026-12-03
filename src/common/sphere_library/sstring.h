@@ -65,7 +65,11 @@ struct KeyTableDesc_s
 /** @name String utilities: Modifiers
 */
 
-// If you want to use base = 16 to convert an hexadecimal string, it has to be in the format: 0***
+// base = 0 (the default): a leading 0 followed by a hexadecimal digit means a hexadecimal number ("0abc" is 2748),
+//  anything else is a decimal number ("0", "123").
+// An explicit base = 16 doesn't need the leading 0 ("ff" is 255).
+// The leading 0 (with base 0 or 16) also turns on the 32-bit sign rule of the scripts: up to 8 significant hexadecimal
+//  digits are a signed 32-bit number ("0FFFFFFFF" is -1 with Str_ToLL, while "FFFFFFFF" with base 16 is 4294967295).
 // uiStopAtLen param: stop parsing at char at the given index. If 0, just parse until the end.
 [[nodiscard]] std::optional<char>   Str_ToI8 (const tchar * ptcStr, uint base = 0, size_t uiStopAtLen = 0, bool fIgnoreExcessChars = true) noexcept;
 [[nodiscard]] std::optional<uchar>  Str_ToU8 (const tchar * ptcStr, uint base = 0, size_t uiStopAtLen = 0, bool fIgnoreExcessChars = true) noexcept;
