@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 #include "../../src/common/CPointBase.h"
+#include "../../src/game/CTeleport.h"
 #include "../../src/game/uo_files/uofiles_macros.h"
+#include <string>
 
 // Reference implementations, inside anonymous namespace to make clear that the functions are local to this translation unit.
 namespace { namespace ref_impl
@@ -174,4 +176,24 @@ TEST_CASE("CPointBase::IsCharValid")\
         pt.Set(1, 0, 1, 0);
         CHECK_EQ(pt.IsCharValid(), ref_impl::IsCharValid(pt));
     }
+}
+
+// A [TELEPORTERS] line: source point = destination point = name [= NPC flag]. NPCs use the teleporter if the flag is a
+//  number other than 0.
+TEST_CASE("CTeleport the NPC flag")
+{
+    const auto fNpc = [](const char* ptcLine) -> bool
+    {
+        std::string sLine(ptcLine);     // Split in place by the constructor.
+        const CTeleport teleport(sLine.data());
+        return teleport._fNpc;
+    };
+
+    CHECK_FALSE(fNpc("1000,1000,0=1100,1100,0=tp_test"));
+    CHECK(fNpc("1000,1000,0=1100,1100,0=tp_test=1"));
+    CHECK(fNpc("1000,1000,0=1100,1100,0=tp_test=01"));
+    CHECK_FALSE(fNpc("1000,1000,0=1100,1100,0=tp_test=0"));
+    CHECK_FALSE(fNpc("1000,1000,0=1100,1100,0=tp_test="));
+    CHECK_FALSE(fNpc("1000,1000,0=1100,1100,0=tp_test=abc"));
+    CHECK_FALSE(fNpc("1000,1000,0=1100,1100,0=tp_test=-"));
 }
