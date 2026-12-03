@@ -49,6 +49,9 @@ public:
     struct Unconnected
     {
         bool fEncrypted = false;
+        // The game server has the address of the login server: the client keeps its connection (SelectServer,
+        //  ConnectGame). Only for the clients checked: 1.26.0 to 1.26.0b.
+        bool fSameAddress = false;
     };
     CFakeClient(dword dwVersion, Unconnected unconnected, std::string_view svAccount = {});
     ~CFakeClient() override;
@@ -90,10 +93,12 @@ public:
     //  before) and 0x80 (the account and kpcPassword), read together by the server. The client replies to the version
     //  request (0xBD), if its version knows it (from 1.26.0). True if the server sent the list of the servers (0xA8).
     bool ConnectLogin(const char* pcPassword = kpcPassword);
-    // 0xA0 for that entry of the list. True if the server sent the relay (0x8C): the client then leaves the login server.
+    // 0xA0 for that entry of the list. True if the server sent the relay (0x8C): the client then leaves the login server,
+    //  unless the game server has its address (Unconnected::fSameAddress).
     bool SelectServer(word wIndex = 1);
     // A new connection to the game server: the key of the relay, as the seed, and 0x91 (the key, the account), read
-    //  together. True if the server sent the char list (0xA9).
+    //  together. On the connection kept (Unconnected::fSameAddress), 0x91 alone, with the game cipher. True if the server
+    //  sent the char list (0xA9).
     bool ConnectGame();
 
     // The new char of CreateChar.
@@ -282,6 +287,7 @@ private:
 
     dword _dwVersion;
     bool _fEncrypted;
+    bool _fSameAddress;
     std::unique_ptr<CTestClientCipher> _pCipher;    // Of the connection open, if it encrypts.
     std::unique_ptr<CNetState> _pState;         // The game connection.
     std::unique_ptr<CNetState> _pLoginState;    // The login connection, in the login.

@@ -41,6 +41,11 @@ namespace
         1'25'36'00,     // Its own.
         1'25'37'00,     // The standard one, of the later clients.
     };
+    // The clients that keep their connection for the game server when it has the address of the login server, checked
+    //  (CFakeClient::Unconnected::fSameAddress).
+    constexpr dword kdwSameAddressVersions[] = {
+        1'26'00'02,     // 1.26.0b.
+    };
     // The version request (0xBD), known from 1.26.0: client_1.26.0.exe answers it (its packet dispatcher at 0x004b0f70
     //  calls 0x00496230).
     constexpr dword kdwFirstWithVersion = 1'26'00'00;
@@ -282,6 +287,28 @@ TEST_SUITE("Fixture encrypted login")
                 CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
             }
             CHECK(CObjBase::sm_iCount == uiObjs);
+        }
+    }
+
+    TEST_CASE("The relay of an encrypted client to the address of the login server: 0x91 on the same connection")
+    {
+        // The client keeps its connection, and sends 0x91 alone, with the game cipher: the server decrypts it as the
+        //  first packet after the relay (CCrypto::RelayGameCryptStart).
+        CTestCryptKeysScope keys;
+        CTestRunModeScope run;
+        CTestStartLocScope start("fixture area", "fixture inn", CTestEngine::Point(150, 150));
+
+        for (const dword dwVersion : kdwSameAddressVersions)
+        {
+            CAPTURE(dwVersion);
+            CFakeClient client(dwVersion, CFakeClient::Unconnected{true, true});
+            REQUIRE(client.ConnectLogin());
+            REQUIRE(!client.GetServerList().empty());
+            REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
+            REQUIRE(client.ConnectGame());
+            REQUIRE(client.GetCharList().vStarts.size() > start.GetIndex());
+            CHECK(client.GetCharList().vStarts[start.GetIndex()].sName == "fixture inn");
+            CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
         }
     }
 
