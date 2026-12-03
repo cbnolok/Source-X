@@ -5,6 +5,7 @@
 #include "../../../src/common/CRect.h"
 #include "../../../src/common/crypto/CCrypto.h"
 #include <memory>
+#include <string>
 #include <vector>
 
 class CRegionWorld;
@@ -32,6 +33,20 @@ public:
     ~CTestCryptKeysScope();
     CTestCryptKeysScope(const CTestCryptKeysScope&) = delete;
     CTestCryptKeysScope& operator=(const CTestCryptKeysScope&) = delete;
+};
+
+// The ClientVersion of sphere.ini: the only version the server lets in, the one it assumes for an unencrypted client
+//  until it reports its own. A version of the table of the keys: inside a CTestCryptKeysScope.
+class CTestClientVersionScope
+{
+    std::string _sPrev;
+    CCrypto _prev;
+
+public:
+    explicit CTestClientVersionScope(const char* pszVersion);
+    ~CTestClientVersionScope();
+    CTestClientVersionScope(const CTestClientVersionScope&) = delete;
+    CTestClientVersionScope& operator=(const CTestClientVersionScope&) = delete;
 };
 
 // These experimental flags (EF_*) are set.
