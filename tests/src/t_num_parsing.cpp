@@ -1,8 +1,10 @@
 #include <doctest/doctest.h>
 #include "../../src/common/CExpression.h"
+#include "../../src/common/sphere_library/sstring.h"
 #include <ostream>   // To stream a std::string_view in the doctest messages.
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <cctype> // toupper
 
 #ifndef MSVC_COMPILER
@@ -264,5 +266,135 @@ TEST_CASE("Numerical string parsing")\
         // Behavior: marker '0' is consumed, 'x' is non-hex -> stop; resulting value is 0; remainder begins with 'x'.
         CHECK_PARSE_AND_REMAINDER("0xFF", 0, "xFF");
         CHECK_PARSE_AND_REMAINDER("   0x7B", 0, "x7B");
+    }
+}
+
+
+// Str_ToI and the other Str_To* functions: a number in a string, outside of the script expressions (P=, the client
+//  version, the teleporters, the STARTS, the files of the house designs, ...). The values expected are written by hand.
+
+// The number read by a Str_To* call.
+#define CHECK_STR_TO(call, expected) {                                                                          \
+    const auto opt_ = (call);                                                                                   \
+    using num_t_ = typename std::remove_cv_t<decltype(opt_)>::value_type;                                       \
+    CHECK_MESSAGE(opt_.has_value(), #call " gives no number, expected " << +static_cast<num_t_>(expected));    \
+    if (opt_.has_value())                                                                                       \
+    {                                                                                                           \
+        CHECK_MESSAGE(*opt_ == static_cast<num_t_>(expected),                                                   \
+            #call " gives " << +*opt_ << ", expected " << +static_cast<num_t_>(expected));                      \
+    }                                                                                                           \
+}
+
+// No number read by a Str_To* call.
+#define CHECK_STR_TO_NONE(call) {                                                                               \
+    const auto opt_ = (call);                                                                                   \
+    CHECK_MESSAGE(!opt_.has_value(), #call " gives " << +opt_.value_or(0) << ", expected no number");          \
+}
+
+TEST_CASE("Str_To numbers in a string")
+{
+    SUBCASE("A word is not a number")
+    {
+        CHECK_STR_TO_NONE(Str_ToI("Bob"));
+        CHECK_STR_TO_NONE(Str_ToI("abc"));
+        CHECK_STR_TO_NONE(Str_ToI("dead"));
+        CHECK_STR_TO_NONE(Str_ToI("fe"));
+        CHECK_STR_TO_NONE(Str_ToI("a dagger"));
+        CHECK_STR_TO_NONE(Str_ToI("-abc"));
+        CHECK_STR_TO_NONE(Str_ToU("abc"));
+        CHECK_STR_TO_NONE(Str_ToI16("Bob"));
+
+        CHECK_STR_TO_NONE(Str_ToLL("Bob"));
+        CHECK_STR_TO_NONE(Str_ToLL("abc"));
+        CHECK_STR_TO_NONE(Str_ToLL("dead"));
+        CHECK_STR_TO_NONE(Str_ToLL("a dagger"));
+
+        // As <dSOMEVAL> and <hSOMEVAL> read it.
+        CHECK(Str_ToLL("Bob").value_or(0) == 0);
+        CHECK(Str_ToLL("dead").value_or(0) == 0);
+
+        // Nothing to read.
+        CHECK_STR_TO_NONE(Str_ToI(""));
+        CHECK_STR_TO_NONE(Str_ToI("   "));
+        CHECK_STR_TO_NONE(Str_ToI("-"));
+        CHECK_STR_TO_NONE(Str_ToI("."));
+    }
+
+    SUBCASE("A number followed by letters ends at the first letter")
+    {
+        CHECK_STR_TO(Str_ToI("12a"), 12);
+        CHECK_STR_TO(Str_ToI("3days"), 3);
+        CHECK_STR_TO(Str_ToI("1e3"), 1);
+        CHECK_STR_TO(Str_ToI("100a"), 100);
+        CHECK_STR_TO(Str_ToI("7d"), 7);
+        CHECK_STR_TO(Str_ToI("1.5e"), 15);
+        CHECK_STR_TO(Str_ToI("-12a"), -12);
+        CHECK_STR_TO(Str_ToI16("1234f"), 1234);
+        CHECK_STR_TO(Str_ToI8("12a"), 12);
+        CHECK_STR_TO(Str_ToU("12a"), 12);
+        CHECK_STR_TO(Str_ToLL("12a"), 12);
+        CHECK_STR_TO(Str_ToULL("3days"), 3);
+    }
+
+    SUBCASE("Numbers")
+    {
+        CHECK_STR_TO(Str_ToI("1234"), 1234);
+        CHECK_STR_TO(Str_ToI("-1234"), -1234);
+        CHECK_STR_TO(Str_ToI("  42"), 42);
+        CHECK_STR_TO(Str_ToI("0abc"), 0xabc);
+        CHECK_STR_TO(Str_ToI("012a"), 0x12a);
+        CHECK_STR_TO(Str_ToI("12 a"), 12);
+        CHECK_STR_TO(Str_ToI("12.5"), 125);         // No decimals: the dots are skipped.
+        CHECK_STR_TO(Str_ToI("-2147483648"), INT32_MIN);
+        CHECK_STR_TO_NONE(Str_ToI("2147483648"));   // Too big.
+        CHECK_STR_TO_NONE(Str_ToI16("40000"));
+    }
+
+    SUBCASE("Base 10")
+    {
+        CHECK_STR_TO(Str_ToI("15", 10), 15);
+        CHECK_STR_TO(Str_ToI("12a", 10), 12);
+        CHECK_STR_TO(Str_ToI("012", 10), 12);       // A leading 0 doesn't make it hexadecimal.
+        CHECK_STR_TO(Str_ToI("0abc", 10), 0);
+        CHECK_STR_TO_NONE(Str_ToI("abc", 10));
+
+        // As a component of the client version, with nothing allowed after the number.
+        CHECK_STR_TO(Str_ToU("15", 10, 2, false), 15);
+        CHECK_STR_TO(Str_ToU("0", 10, 1, false), 0);
+        CHECK_STR_TO(Str_ToU("12 ", 10, 3, false), 12);
+        CHECK_STR_TO_NONE(Str_ToU("1a", 10, 2, false));
+        CHECK_STR_TO_NONE(Str_ToU("15b", 10, 3, false));
+        CHECK_STR_TO_NONE(Str_ToU("0a", 10, 2, false));
+        CHECK_STR_TO_NONE(Str_ToU("b", 10, 1, false));
+    }
+
+    SUBCASE("Base 16")
+    {
+        CHECK_STR_TO(Str_ToI("ff", 16), 255);
+        CHECK_STR_TO(Str_ToI("FF", 16), 255);
+        CHECK_STR_TO(Str_ToI("0ff", 16), 255);
+        CHECK_STR_TO(Str_ToI("1000", 16), 0x1000);
+        CHECK_STR_TO(Str_ToI("12g", 16), 0x12);
+        CHECK_STR_TO_NONE(Str_ToI("g", 16));
+
+        // A 32 bit number is signed only with the leading 0, as in the scripts.
+        CHECK_STR_TO(Str_ToLL("FFFFFFFF", 16), 0xFFFFFFFF);
+        CHECK_STR_TO(Str_ToLL("0FFFFFFFF", 16), -1);
+    }
+
+    SUBCASE("A leading 0 makes it hexadecimal")
+    {
+        CHECK_STR_TO(Str_ToI("0abc"), 0xabc);
+        CHECK_STR_TO(Str_ToI("0ABC"), 0xabc);
+        CHECK_STR_TO(Str_ToI("010"), 0x10);
+        CHECK_STR_TO(Str_ToI("00"), 0);
+        CHECK_STR_TO(Str_ToI("0"), 0);
+        CHECK_STR_TO(Str_ToI("0g"), 0);             // Not a hexadecimal digit after the 0.
+        CHECK_STR_TO(Str_ToI("0x10"), 0);           // No 0x prefix.
+        CHECK_STR_TO(Str_ToI("0.5"), 5);            // A dot after the 0: decimal.
+        CHECK_STR_TO(Str_ToI("0."), 0);
+        CHECK_STR_TO(Str_ToLL("07FFFFFFF"), 0x7FFFFFFF);
+        CHECK_STR_TO(Str_ToLL("0FFFFFFFF"), -1);    // Up to 8 digits: a signed 32 bit number.
+        CHECK_STR_TO(Str_ToLL("0100000000"), 0x100000000);
     }
 }

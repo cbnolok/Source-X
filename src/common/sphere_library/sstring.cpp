@@ -179,6 +179,7 @@ bool cstr_to_num(
                 ++str;
             }
         }
+        break;
         // Fast path: base 16 (second most common)
         case 16:
         {
@@ -218,6 +219,7 @@ bool cstr_to_num(
             }
 
         }
+        break;
         // Generic path: other bases (2-15, cold path)
         default:
         {
