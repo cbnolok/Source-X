@@ -618,6 +618,35 @@ void CFakeClient::Receive(const std::vector<byte>& vData)
         throw std::invalid_argument("CFakeClient::Receive: the data ends in a packet shorter than its length");
 }
 
+void CFakeClient::ReceiveMerged(const std::vector<std::vector<byte>>& vSends)
+{
+    CNetState* pState = GetConnection();
+    if (pState == nullptr)
+        throw std::logic_error("CFakeClient::ReceiveMerged: not connected");
+    std::vector<byte> vData;
+    for (const std::vector<byte>& vSend : vSends)
+    {
+        if (vSend.empty() || (CNetTestAccess::GetPackets().getHandler(vSend[0]) == nullptr))
+            throw std::invalid_argument("CFakeClient::ReceiveMerged: no handler for packet " + (vSend.empty() ? std::string("(none)") : std::to_string(vSend[0])));
+        const size_t uiStart = vData.size();
+        vData.insert(vData.end(), vSend.begin(), vSend.end());
+        if (_pCipher)
+            _pCipher->Encrypt(&vData[uiStart], vSend.size());
+    }
+    if (vData.empty())
+        throw std::invalid_argument("CFakeClient::ReceiveMerged: no sends");
+
+    if (_pCipher)
+    {
+        CNetTestAccess::ProcessEncrypted(pState, vData);
+    }
+    else
+    {
+        Packet packet(vData.data(), uint(vData.size()));
+        CNetTestAccess::ProcessGamePackets(pState, &packet);
+    }
+}
+
 int CFakeClient::GetPacketLength(byte bId) const
 {
     Packet* pHandler = CNetTestAccess::GetPackets().getHandler(bId);
