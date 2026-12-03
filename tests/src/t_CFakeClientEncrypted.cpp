@@ -131,6 +131,58 @@ TEST_SUITE("Fixture encrypted login")
         }
     }
 
+    TEST_CASE("The sends of an encrypted client merged in one read: the server decrypts them as one stream")
+    {
+        // The network joins the sends (CFakeClient::ReceiveMerged). The ciphers of these clients go on byte after byte,
+        //  wherever a send ends (the Blowfish ones take the next key at 21036 bytes from the start of the stream): the
+        //  server decrypts the reads as the client encrypted the sends. The client sends pings (0x73, of 2 bytes) past
+        //  those bytes, by reads of 10 sends.
+        CTestCryptKeysScope keys;
+        CTestRunModeScope run;
+        CTestStartLocScope start("fixture area", "fixture inn", CTestEngine::Point(150, 150));
+
+        constexpr size_t kuiReads = 11;
+        constexpr size_t kuiSendsEach = 10;
+        constexpr size_t kuiPingsEach = 100;    // 11 reads of 2000 bytes: 22000.
+        for (const dword dwVersion : kdwEncryptedVersions)
+        {
+            CAPTURE(dwVersion);
+            CFakeClient client(dwVersion, CFakeClient::Unconnected{true});
+            REQUIRE(client.ConnectLogin());
+            REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
+            REQUIRE(client.ConnectGame());
+
+            const size_t uiAnswers = client.CountSent(0x73);
+            size_t uiPings = 0;
+            for (size_t uiRead = 0; uiRead < kuiReads; ++uiRead)
+            {
+                std::vector<std::vector<byte>> vSends(kuiSendsEach);
+                for (std::vector<byte>& vSend : vSends)
+                {
+                    for (size_t i = 0; i < kuiPingsEach; ++i, ++uiPings)
+                    {
+                        vSend.push_back(0x73);
+                        vSend.push_back(byte(uiPings));
+                    }
+                }
+                client.ReceiveMerged(vSends);
+                REQUIRE(client.CountSent(0x73) == uiAnswers + uiPings);
+            }
+            // The answers, in the order of the pings.
+            size_t uiAnswer = 0, uiWrong = 0;
+            for (const std::vector<byte>& vPacket : client.GetSent())
+            {
+                if ((vPacket.size() < 2) || (vPacket[0] != 0x73))
+                    continue;
+                if ((uiAnswer >= uiAnswers) && (vPacket[1] != byte(uiAnswer - uiAnswers)))
+                    ++uiWrong;
+                ++uiAnswer;
+            }
+            CHECK(uiWrong == 0);
+            CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+        }
+    }
+
     TEST_CASE("The login of an encrypted 1.25 client: the login cipher on both connections, to the char list")
     {
         CTestCryptKeysScope keys;

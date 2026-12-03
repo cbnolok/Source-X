@@ -240,8 +240,14 @@ public:
     // ----- The packets.
 
     // The client sends these bytes: one or more packets, through the network input (CNetworkInput::processGamePackets),
-    //  on its connection (the one to the login server during the login).
+    //  on its connection (the one to the login server during the login). They are a send of the client (it encrypts its
+    //  buffer, then empties it), and the server reads them at once.
     void Receive(const std::vector<byte>& vData);
+    // The client sends each of these in a send of its own, and the server reads them all at once: the network joined
+    //  them (TCP keeps no boundary between the sends). For a cipher that changes its key after a send (1.26.0b,
+    //  CTestClientCrypt.h), the server can then read other bytes than the client sent: no error if they aren't
+    //  packets, the test checks what the server did with them.
+    void ReceiveMerged(const std::vector<std::vector<byte>>& vSends);
     // The length of that packet, for this client, as the network input reads it: 0 for a packet of variable length (its
     //  length follows the ID), -1 if the server has no handler for it.
     int GetPacketLength(byte bId) const;
