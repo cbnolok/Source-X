@@ -2657,11 +2657,15 @@ do_default:
 				int i = Str_ParseCmds( pszFameAt0, ppLevel_sep, ARRAY_COUNT(ppLevel_sep), "," ) - 1; //range
 				for (;;)
 				{
-					if ( !IsStrNumeric( ppLevel_sep[i] ) )
+					// A range that isn't a number, or is too big for one, never matches.
+					std::optional<int> iLevel;
+					if ( IsStrNumeric( ppLevel_sep[i] ) )
+						iLevel = Str_ToI( ppLevel_sep[i] );
+					if ( !iLevel.has_value() )
 					{
 						DEBUG_ERR(("'%s' is not a valid fame value.\n", ppLevel_sep[i]));
 					}
-					else if ( iFame >= Str_ToI(ppLevel_sep[ i ]) )
+					else if ( iFame >= *iLevel )
 					{
 						sVal = ( !g_Cfg.m_Fame[(size_t)i + 1]->CompareNoCase( ptcKey + 5 )) ? "1" : "0";
 						delete[] pszFameAt0;
@@ -2754,11 +2758,15 @@ do_default:
 				int i = Str_ParseCmds( pszKarmaAt0, ppLevel_sep, ARRAY_COUNT(ppLevel_sep), "," ) - 1; //range
 				for (;;)
 				{
-					if ( ppLevel_sep[i][0] != '-' && !IsStrNumeric( ppLevel_sep[i] ) )
+					// A range that isn't a number, or is too big for one, never matches.
+					std::optional<int> iLevel;
+					if ( ppLevel_sep[i][0] == '-' || IsStrNumeric( ppLevel_sep[i] ) )
+						iLevel = Str_ToI( ppLevel_sep[i] );
+					if ( !iLevel.has_value() )
 					{
 						DEBUG_ERR(("'%s' is not a valid karma value.\n", ppLevel_sep[i]));
 					}
-					else if ( iKarma >= Str_ToI(ppLevel_sep[ i ]) )
+					else if ( iKarma >= *iLevel )
 					{
 						sVal = ( !g_Cfg.m_Karma[(size_t)i + 1]->CompareNoCase( ptcKey + 6 )) ? "1" : "0";
 						delete[] pszKarmaAt0;
