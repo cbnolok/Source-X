@@ -11,6 +11,7 @@
 #define CRYPT_GAMETABLE_STEP	3
 #define CRYPT_GAMETABLE_MODULO	11
 #define CRYPT_GAMETABLE_TRIGGER	21036
+#define CRYPT_GAMETABLE_LATE_CLIVER	1260002	// 1.26.0b: the next table after the send that reaches the trigger (m_fGameLateSwitch)
 
 
 static constexpr dword s_kdwInitData[18+1024] =
@@ -315,6 +316,14 @@ void CCrypto::InitSeed( int iTable )
 	m_gameStreamPos = 0;
 }
 
+void CCrypto::SetClientVerReported( dword uiVer )
+{
+	ADDTOCALLSTACK("CCrypto::SetClientVerReported");
+	// 1.26.0b has the keys of 1.26.0 and 1.26.0a, but switches the table of its Blowfish its own way (DecryptBlowFish):
+	//  only the version it reports tells it apart.
+	m_fGameLateSwitch = (uiVer == CRYPT_GAMETABLE_LATE_CLIVER);
+}
+
 void CCrypto::InitBlowFish()
 {
 	ADDTOCALLSTACK("CCrypto::InitBlowFish");
@@ -331,6 +340,21 @@ bool CCrypto::DecryptBlowFish( byte * pOutput, const byte * pInput, size_t outLe
     size_t outputStartIdx = 0;
 	while ( !m_fGameOneTable && ((m_gameStreamPos + inLen) > CRYPT_GAMETABLE_TRIGGER) )
 	{
+		if ( m_fGameLateSwitch )
+		{
+			// 1.26.0b counts the bytes it sends, and after the send that reaches the trigger takes the next table, from the
+			//  seeds of the start, then counts again from 0 (client_1.26.0b.exe at 0x004b0ac0). The server sees only what
+			//  it reads at once (a call, from CNetworkInput::processGameClientData): it decrypts the read that reaches the
+			//  trigger with this table, then takes the next one at the next read. A read of the send that reaches it and
+			//  of the next one (joined by the network) loses the stream, as the server can't see where the first one ends.
+			if ( m_gameStreamPos >= CRYPT_GAMETABLE_TRIGGER )
+			{
+				m_gameTable = (m_gameTable + CRYPT_GAMETABLE_STEP) % CRYPT_GAMETABLE_MODULO;
+				InitSeed(0);
+			}
+			break;
+		}
+
         if (outputStartIdx >= outLen)
             return false;
 

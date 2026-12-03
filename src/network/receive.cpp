@@ -2536,6 +2536,7 @@ bool PacketClientVersion::onReceive(CNetState* net)
 
 		dword version = CUOClientVersion(versionStr).GetLegacyVersionNumber();
 		net->m_reportedVersionNumber = version;
+		client->m_Crypt.SetClientVerReported(version);
 		net->detectAsyncMode();
 
 		DEBUG_MSG(("Getting CliVersionReported %u\n", version));

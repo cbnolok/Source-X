@@ -998,6 +998,7 @@ bool CClient::xProcessClientSetup( CEvent * pEvent, uint uiLen )
 						if ( tmVerReported != 0 )
 						{
 							GetNetState()->m_reportedVersionNumber = tmVerReported;
+							m_Crypt.SetClientVerReported(tmVerReported);
 						}
 						else if ( tmVer != 0 )
 						{

@@ -38,6 +38,7 @@ private:
 	bool m_fInit;
 	bool m_fRelayPacket;
 	bool m_fGameOneTable;	// The Blowfish of 1.26.0 and 1.26.0a: the first table only (GameCryptStart).
+	bool m_fGameLateSwitch;	// The Blowfish of 1.26.0b: the next table after the read that reaches the trigger (SetClientVerReported).
 	dword m_iClientVersion;
 	ENCRYPTION_TYPE m_GameEnc;
 
@@ -111,6 +112,7 @@ public:
 	bool SetClientVerFromKeyIndex( uint uiVer, bool fSetEncrypt = true );
     bool SetClientVerFromString(lpctstr ptcVersion);
     void SetClientVerFromOther( const CCrypto & crypt );
+	void SetClientVerReported( dword uiVer );	// The version the client reported (0xBD), for the clients of the same keys.
 
     dword GetClientVerNumber() const;
 	bool IsValid() const;

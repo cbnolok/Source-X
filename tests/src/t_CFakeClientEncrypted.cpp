@@ -99,6 +99,56 @@ namespace
         CHECK(pChar->GetTopPoint().m_x == pt.m_x + 2);
     }
 
+    // The pings of a client (0x73, of 2 bytes: the ID and a number), numbered from 0: the server answers each with its
+    //  number.
+    class CPings
+    {
+        CFakeClient& _client;
+        size_t _uiAnswers;  // Of the pings before.
+        size_t _uiPings;
+
+    public:
+        explicit CPings(CFakeClient& client) :
+            _client(client), _uiAnswers(client.CountSent(0x73)), _uiPings(0)
+        {
+        }
+        // That many, the next numbers.
+        std::vector<byte> Make(size_t uiCount)
+        {
+            std::vector<byte> vPings;
+            for (size_t i = 0; i < uiCount; ++i, ++_uiPings)
+            {
+                vPings.push_back(0x73);
+                vPings.push_back(byte(_uiPings));
+            }
+            return vPings;
+        }
+        // That many in a send, read alone: all answered.
+        void Send(size_t uiCount)
+        {
+            _client.Receive(Make(uiCount));
+            REQUIRE(_client.CountSent(0x73) == _uiAnswers + _uiPings);
+        }
+        size_t CountAnswers() const
+        {
+            return _client.CountSent(0x73) - _uiAnswers;
+        }
+        // The answers in another order than the pings.
+        size_t CountWrong() const
+        {
+            size_t uiAnswer = 0, uiWrong = 0;
+            for (const std::vector<byte>& vPacket : _client.GetSent())
+            {
+                if ((vPacket.size() < 2) || (vPacket[0] != 0x73))
+                    continue;
+                if ((uiAnswer >= _uiAnswers) && (vPacket[1] != byte(uiAnswer - _uiAnswers)))
+                    ++uiWrong;
+                ++uiAnswer;
+            }
+            return uiWrong;
+        }
+    };
+
     // A char of the client at pt, its 3 steps east (the first one turns it).
     void CreateAndWalk(CFakeClient& client, const CTestStartLocScope& start, const CPointMap& pt)
     {
@@ -225,9 +275,8 @@ TEST_SUITE("Fixture encrypted login")
     TEST_CASE("The Blowfish of an encrypted client past 21036 bytes: the server follows the table of the client")
     {
         // The clients of the Blowfish switch the table at 21036 bytes from the start of the stream (CTestClientCrypt.h),
-        //  but 1.26.0 and 1.26.0a, which keep one (and 1.26.0b, which switches it after the send that reaches them, with
-        //  the first seeds: the server can't see the end of a send, not checked). The client sends pings (0x73, of 2
-        //  bytes) past them, then walks.
+        //  but 1.26.0 and 1.26.0a, which keep one, and 1.26.0b, which switches it after the send that reaches them (the
+        //  next tests). The client sends pings (0x73, of 2 bytes) past them, then walks.
         CTestCryptKeysScope keys;
         CTestRunModeScope run;
         CTestRegionScope region(WholeMap());
@@ -268,6 +317,87 @@ TEST_SUITE("Fixture encrypted login")
             }
             CHECK(CObjBase::sm_iCount == uiObjs);
         }
+    }
+
+    TEST_CASE("The Blowfish of 1.26.0b past 21036 bytes: the next table after the read that reaches them, as the client")
+    {
+        // 1.26.0b takes the next table after the send that reaches the 21036 bytes, from the seeds of the start, then
+        //  counts again from 0 (CTestClientCrypt.h); the server, after the read that reaches them, for a client that
+        //  reported that version. Each send is read alone (CFakeClient::Receive). The client sends pings: a send of 21100
+        //  bytes, which reaches them wherever the login ended; then sends of 200 bytes and one of 36, which reaches them
+        //  exactly; then sends of 200 bytes, the last 164 bytes past them. Then the char walks. On a new connection, on
+        //  the one of the login (relayed to its address), and with the version asked by the game server (0xBD: the
+        //  login server didn't pass it with the account).
+        CTestCryptKeysScope keys;
+        CTestRunModeScope run;
+        CTestRegionScope region(WholeMap());
+        const CPointMap pt = CTestEngine::Point(150, 150);
+        CTestStartLocScope start("fixture area", "fixture inn", pt);
+        for (const CREID_TYPE id : {CREID_MAN, CREID_WOMAN})
+            CTestEngine::CharDef(id);
+        const dword uiObjs = CObjBase::sm_iCount;
+
+        enum class Login { NewConnection, SameConnection, AskedByGameServer };
+        for (const Login login : {Login::NewConnection, Login::SameConnection, Login::AskedByGameServer})
+        {
+            CAPTURE(int(login));
+            {
+                CFakeClient client(kdwLateSwitch, CFakeClient::Unconnected{true, login == Login::SameConnection});
+                REQUIRE(client.ConnectLogin());
+                REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
+                if (login == Login::AskedByGameServer)
+                    client.GetAccount()->m_TagDefs.DeleteKey("reportedcliver");
+                const size_t uiRequests = client.CountSent(0xBD);
+                REQUIRE(client.ConnectGame());
+                CHECK((client.CountSent(0xBD) > uiRequests) == (login == Login::AskedByGameServer));
+                CHECK(client.GetNetState()->getReportedVersion() == kdwLateSwitch);
+                CFakeClient::CharCreation creation;
+                creation.bStartLoc = byte(start.GetIndex());
+                REQUIRE(client.CreateChar(creation) != nullptr);
+
+                CPings pings(client);
+                pings.Send(10'550);
+                for (int i = 0; i < 105; ++i)
+                    pings.Send(100);
+                pings.Send(18);
+                for (int i = 0; i < 106; ++i)
+                    pings.Send(100);
+                CHECK(pings.CountWrong() == 0);
+                CreateAndWalkFrom(client, pt);
+                CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+            }
+            CHECK(CObjBase::sm_iCount == uiObjs);
+        }
+    }
+
+    TEST_CASE("The Blowfish of 1.26.0b past 21036 bytes, two sends in one read: the stream is lost from the second")
+    {
+        // The send that reaches the 21036 bytes and the next one, read at once (the network joined them,
+        //  CFakeClient::ReceiveMerged): the server decrypts the read with the table of the first one, but the client
+        //  encrypted the second one with the next table, from its seed. The server takes the next table at the next
+        //  read, from its seed, while the client goes on after the second send: their keystreams never meet again (the
+        //  cipher feeds back the bytes sent by blocks of 8: the next read starts 2 bytes into a block of the client).
+        //  The server can't see where a send ends: as before the late switch, when it switched in the first send.
+        CTestCryptKeysScope keys;
+        CTestRunModeScope run;
+        CTestStartLocScope start("fixture area", "fixture inn", CTestEngine::Point(150, 150));
+
+        CFakeClient client(kdwLateSwitch, CFakeClient::Unconnected{true});
+        REQUIRE(client.ConnectLogin());
+        REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
+        REQUIRE(client.ConnectGame());
+
+        // The first send of 21100 bytes, all answered; not the ping of the second one.
+        CPings pings(client);
+        const std::vector<byte> vReaching = pings.Make(10'550);
+        const std::vector<byte> vNext = pings.Make(1);
+        client.ReceiveMerged({vReaching, vNext});
+        CHECK(pings.CountAnswers() == 10'550);
+        // Nor the next sends, read alone.
+        for (int i = 0; i < 10; ++i)
+            client.ReceiveMerged({pings.Make(100)});
+        CHECK(pings.CountAnswers() == 10'550);
+        CHECK(pings.CountWrong() == 0);
     }
 
     TEST_CASE("The login of an encrypted 1.25 client: the login cipher on both connections, then its char walks")

@@ -231,6 +231,7 @@ CCrypto::CCrypto()
 	tf_position = 0;
 	m_gameTable = 0;
 	m_fGameOneTable = false;
+	m_fGameLateSwitch = false;
 	m_gameBlockPos = 0;
 	m_gameStreamPos = 0;
 	m_md5_position = 0;
@@ -664,6 +665,7 @@ bool CCrypto::GameCryptStart( dword dwIP, const byte * pEvent, uint inLen )
 
 	bool bOut = false;
 	m_fGameOneTable = false;
+	m_fGameLateSwitch = false;	// Until the client reports its version (SetClientVerReported).
 
     // Auto-detect if the encryption is BFISH, BTFISH or TFISH
 	for ( uint i = ENC_NONE; i <= ENC_TFISH; ++i )
