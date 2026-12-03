@@ -294,8 +294,9 @@ ini, so that a smaller file is logged at start-up instead of failing at the firs
 - API: `VerData::open(path, err)` and `find(file_id, block)`, with the standard file ids (multi.mul is 14).
   `MultiFiles` and `TileData` take an optional `const VerData*` and apply its patches, including the multi.idx
   entries marked with bit 31.
-- Behaviour change, to decide first: Sphere's `VERFILE_MULTI` is 0x0B, which verdata uses for `gumpidx.mul`
-  (section 7).
+- The file ids: Sphere looked the patches up under its own numbers of the client files, which verdata numbers
+  otherwise (`VERFILE_MULTI` is 0x0B, the verdata id of `gumpidx.mul`). fix/verdata-multi-id maps them
+  (`VerDataFileId`, section 7, item 2); the library takes the verdata ids.
 
 ### Step 7. Optional files
 
@@ -388,7 +389,34 @@ otherwise.
    `(int)` (gone with it), and `ReadMulIndex` computes `(int)(id * 12)`. A file over 2 GB would be misread. The real files are far
    from that (map0 is about 90 MB).
 8. **Base 10 falls into base 16 in `cstr_to_num`** (`sphere_library/sstring.cpp`, used by `Str_ToU`, `Str_ToI` and
-   the script parser). `case 10:` has no `break`: the decimal loop stops at the first character that is not a
-   digit, and the hex loop goes on from there with the same accumulator. `Str_ToU("12a", 10)` is 202,
-   `Str_ToU("abc", 10)` is 2748, and the dots are skipped (`"1.5"` is 15). The house design reader no longer uses it;
-   the fix belongs to Sphere's number parsing and is not made here.
+   the other `Str_To*`; the script expressions parse their numbers in `CExpression::GetSingle`). `case 10:` has no
+   `break`: the decimal loop stops at the first character that is not a digit, and the hex loop goes on from there
+   with the same accumulator. Base 10 is also the base of a number without a leading 0 when no base is given.
+   `Str_ToU("12a", 10)` is 202 (12 * 16 + 10), `Str_ToI("abc")` is 2748, `Str_ToI("Bob")` is 11. It came with the
+   rewrite of October 2025 (4cc071f7), which split one loop into the three cases; before, these gave 12, 0 and 0.
+   The dots are skipped on purpose, as in `GetSingle` (`"1.5"` is 15). Not fixed, to be discussed first: a fix
+   changes what some script values give, while the numbers (digits only, or hex with the leading 0) give the same.
+   `<dTAG.x>` and `<hTAG.x>` of a word starting with a to f (`Bob` 11, `dead` 57005; 0 after a fix), a point with
+   letters after the digits of a coordinate (`P=100a,200`: x 1610; 100 after a fix), the arguments of
+   `BCRYPTHASH`, the UID of `FULLTRIGGER`, a dialog `tooltip`, a stone's `MEMBER`, a `STARTS` cliloc, a
+   `ClientVersion` of four numbers with a letter (`7.0.1a.2`, rejected after a fix). The house design reader no
+   longer uses it.
+9. **The verdata patches sorted by a subtraction.** `CVerDataMul::QCompare` returned the difference of two sort
+   indices as an `int`. The index is `(file id + 1) << 26 | block`, so the indices of hues.mul (32) and of map0.mul
+   (0) differ by more than an int holds, and a file with patches of both was sorted out of order: Debug builds
+   stopped loading it ("VerData: NOT Sorted!"), the others missed some patches. Repro: patches of tiledata 7, map0
+   6, hues 10 and hues 11, in this order. Fixed (fix/verdata-multi-id): the indices are compared.
+10. **verdata.mul read without checking its size.** `CVerDataMul::Load` allocated the patches for the count in the
+    file, then took any read of at least one byte: a file shorter than its count loaded with the missing patches
+    zeroed, and a corrupt count allocated up to 80 GB first. A file with no patches stopped the startup, since the
+    read of its 0 bytes was taken for an error. Repro: a count of 3 and 2.5 patches. Fixed (fix/verdata-multi-id):
+    both reads must return all the bytes asked, and the count is bounded by the file's length before any
+    allocation.
+
+Where the fixes are: 1 and 6 on this branch, with the library; 2, 9 and 10 on fix/verdata-multi-id (off dev: they
+are in Sphere's own reader); 3, 4 and 5 on fix/multi-mul-load; 7 on fix/file-offsets. 8 is not fixed.
+
+**File sizes stay `int`, by choice.** `CSFile::GetLength`, `Seek` and `GetPosition` keep returning an `int`: Sphere
+doesn't need to read files over 2 GB. fix/file-offsets stays as it is: its `CSFile::ReadAt` takes a 64-bit offset,
+and makes the reads of the client files exact too. `CVerDataMul::Load` bounds its count by `GetLength`, so a
+verdata.mul over 2 GB would not load.
