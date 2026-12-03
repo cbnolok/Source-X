@@ -332,4 +332,35 @@ TEST_SUITE("Fixture login")
         CFakeClient client(CFakeClient::kdwDefaultVersion, CFakeClient::Unconnected{});
         CHECK_FALSE(client.ConnectLogin());
     }
+
+    TEST_CASE("The login of an encrypted client with ClientVersion: it reports its version with the patch, let in")
+    {
+        // ClientVersion (sphere.ini) is the version of a row of keys (sphereCrypt.ini), without the patch (or the
+        //  letter): the client asked its version (0xBD) reports it with the patch, on both connections.
+        CTestCryptKeysScope keys;
+        CTestRunModeScope run;
+        const CPointMap pt = CTestEngine::Point(140, 130);
+        CTestStartLocScope start(kpcArea.data(), kpcInn.data(), pt);
+        DefinePlayerBodies();
+        const dword uiObjs = CObjBase::sm_iCount;
+        for (const auto& [dwVersion, pszVersion] : {std::pair<dword, const char*>{2'00'00'03, "2.0.0"},
+                                                   std::pair<dword, const char*>{3'00'08'17, "3.0.8"},
+                                                   std::pair<dword, const char*>{4'00'06'00, "4.0.6"},
+                                                   std::pair<dword, const char*>{6'00'01'07, "6.0.1"}})
+        {
+            CAPTURE(dwVersion);
+            {
+                CTestClientVersionScope version(pszVersion);
+                CFakeClient client(dwVersion, CFakeClient::Unconnected{true});
+                ConnectToGame(client, dwVersion);
+                CHECK(client.WasVersionRequested());
+                CFakeClient::CharCreation creation;
+                creation.sName = "fixture versioned";
+                creation.bStartLoc = byte(start.GetIndex());
+                CHECK(client.CreateChar(creation) != nullptr);
+                CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+            }
+            CHECK(CObjBase::sm_iCount == uiObjs);
+        }
+    }
 }

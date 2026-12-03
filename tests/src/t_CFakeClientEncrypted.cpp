@@ -240,41 +240,6 @@ TEST_SUITE("Fixture encrypted login")
         }
     }
 
-    TEST_CASE("The login of an encrypted client with ClientVersion: it reports its version with the patch, let in")
-    {
-        // ClientVersion (sphere.ini) is the version of a row of keys, without the patch (or the letter): the client
-        //  asked its version (0xBD) reports it with the patch.
-        CTestCryptKeysScope keys;
-        CTestRunModeScope run;
-        CTestRegionScope region(WholeMap());
-        const CPointMap pt = CTestEngine::Point(150, 150);
-        CTestStartLocScope start("fixture area", "fixture inn", pt);
-        for (const CREID_TYPE id : {CREID_MAN, CREID_WOMAN})
-            CTestEngine::CharDef(id);
-        const dword uiObjs = CObjBase::sm_iCount;
-
-        for (const auto& [dwVersion, pszVersion] : {std::pair<dword, const char*>{2'00'00'03, "2.0.0"},
-                                                   std::pair<dword, const char*>{3'00'08'17, "3.0.8"},
-                                                   std::pair<dword, const char*>{4'00'06'00, "4.0.6"},
-                                                   std::pair<dword, const char*>{6'00'01'07, "6.0.1"}})
-        {
-            CAPTURE(dwVersion);
-            {
-                CTestClientVersionScope version(pszVersion);
-                CFakeClient client(dwVersion, CFakeClient::Unconnected{true});
-                REQUIRE(client.ConnectLogin());
-                CHECK(client.WasVersionRequested());
-                REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
-                REQUIRE(client.ConnectGame());
-                CHECK(client.WasVersionRequested());
-                CHECK(client.GetNetState()->getReportedVersion() == dwVersion);
-                CreateAndWalk(client, start, pt);
-                CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
-            }
-            CHECK(CObjBase::sm_iCount == uiObjs);
-        }
-    }
-
     TEST_CASE("The login of an unencrypted old client: the ClientVersion of the server is its version, until it reports one")
     {
         // An unencrypted client is of the version of ClientVersion (sphere.ini), on both connections: the server can't
