@@ -116,6 +116,8 @@ namespace
     //  (The protocol docs give no order, ClassicUO reads it reversed for any version.)
     constexpr dword kdwReversedServerIP = 3'00'08'19;
     constexpr dword kdwCharListFlags = 2'00'00'00;
+    constexpr dword kdwFirstSameAddress = 1'26'00'00;   // The relay to the address of the login server, checked.
+    constexpr dword kdwLastSameAddress = 1'26'00'02;
     // The slots of the char list (0xA9): 5 to 4.0.2a, whatever the count (1.25.35 at 0x004705c0, 1.26.0 at 0x0048f9d0,
     //  3.0.8q at 0x00423d90); from 4.0.3a the count, but at least 5 (0x00428890), into 5 slots in that one, 6 from 4.0.3b
     //  (4.0.6, gold_client.exe at 0x00427ec6, clears 6 at 0x00427d63), 7 from 6.0.4.0 (6.0.14.3 at 0x004367a0): more
@@ -167,9 +169,13 @@ CFakeClient::CFakeClient(dword dwReportedVersion) : CFakeClient(dwReportedVersio
 }
 
 CFakeClient::CFakeClient(dword dwVersion, Unconnected unconnected, std::string_view svAccount) :
-    _dwVersion(dwVersion), _fEncrypted(unconnected.fEncrypted), _pAccount(nullptr), _relay{}, _fRelayed(false), _fVersionRequested(false),
+    _dwVersion(dwVersion), _fEncrypted(unconnected.fEncrypted), _fSameAddress(unconnected.fSameAddress),
+    _pAccount(nullptr), _relay{}, _fRelayed(false), _fVersionRequested(false),
     _bLoginError(0xFF), _dwFeatures(0), _aSteps{}, _uiSteps(0), _bViewRange(kbViewRange), _bWalkSeq(0), _iWalkDelay(0)
 {
+    // The relay to the address of the login server, checked in 1.26.0 to 1.26.0b only (SelectServer).
+    if (_fSameAddress && ((dwVersion < kdwFirstSameAddress) || (dwVersion > kdwLastSameAddress)))
+        throw std::invalid_argument("CFakeClient: the connection kept by the relay, not checked for that version");
     CTestEngine::Init();
     CNetTestAccess::GetPackets();
     const std::string sAccount = svAccount.empty() ? ("fakeclient" + std::to_string(s_iFakeClients)) : std::string(svAccount);
@@ -340,17 +346,24 @@ bool CFakeClient::SelectServer(word wIndex)
     if (!SentSince(uiFirst, 0x8C) || !_fRelayed)
         return false;
 
-    // The client closes the login connection, before it connects to the game server.
-    CloseConnection(_pLoginState);
+    // The client closes the login connection, before it connects to the game server. Unless the relay has the address
+    //  of its connection: client_1.26.0.exe at 0x00490590 compares them (0x004906da), and keeps it if they're the same,
+    //  as 1.26.0a (0x00490d4a) and 1.26.0b (0x004906c0).
+    if (!_fSameAddress)
+        CloseConnection(_pLoginState);
     _pCipher.reset();
     return true;
 }
 
 bool CFakeClient::ConnectGame()
 {
-    if (!_fRelayed || _pLoginState || _pState)
+    if (!_fRelayed || _pState || (_pLoginState && !_fSameAddress))
         throw std::logic_error("CFakeClient::ConnectGame: not relayed, or still connected");
-    OpenConnection(_pState);
+    const bool fKept = (_pLoginState != nullptr);
+    if (fKept)
+        _pState = std::move(_pLoginState);
+    else
+        OpenConnection(_pState);
     _charList = CharList{};
     _bLoginError = 0xFF;
 
@@ -358,7 +371,6 @@ bool CFakeClient::ConnectGame()
     //  once, as the login.
     const size_t uiFirst = _vSent.size();
     const dword dwKey = _relay.dwKey;
-    std::vector<byte> vData{byte(dwKey >> 24), byte(dwKey >> 16), byte(dwKey >> 8), byte(dwKey)};
     std::vector<byte> vLogin = CTestPacket(0x91)
         .Dword(dwKey)
         .String(_pAccount->GetName(), 30)
@@ -368,10 +380,21 @@ bool CFakeClient::ConnectGame()
     {
         // The game cipher of the version, from the key.
         _pCipher = std::make_unique<CTestClientCipher>(_dwVersion, dwKey, true);
-        _pCipher->Encrypt(vLogin.data(), vLogin.size());
     }
-    vData.insert(vData.end(), vLogin.begin(), vLogin.end());
-    ReceiveRaw(vData);
+    if (fKept)
+    {
+        // On the connection kept, no seed: 0x91 alone, with the game cipher only (1.26.0 sets the flag of the game at
+        //  0x0049080a, then 0x004b01e0 encrypts 0x91 with the game cipher instead of the login one).
+        Receive(vLogin);
+    }
+    else
+    {
+        if (_pCipher)
+            _pCipher->Encrypt(vLogin.data(), vLogin.size());
+        std::vector<byte> vData{byte(dwKey >> 24), byte(dwKey >> 16), byte(dwKey >> 8), byte(dwKey)};
+        vData.insert(vData.end(), vLogin.begin(), vLogin.end());
+        ReceiveRaw(vData);
+    }
     if ((_dwVersion >= kdwVersionAnswer) && SentSince(uiFirst, 0xBD) && !_pState->isClosing())
         Receive(CTestPacket::Variable(0xBD).StringNull(GetVersionString(_dwVersion)).Get());
 

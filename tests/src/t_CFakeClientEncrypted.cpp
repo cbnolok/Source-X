@@ -37,6 +37,11 @@ namespace
         1'25'36'00,     // Its own.
         1'25'37'00,     // The standard one, of the later clients.
     };
+    // The clients that keep their connection for the game server when it has the address of the login server, checked
+    //  (CFakeClient::Unconnected::fSameAddress).
+    constexpr dword kdwSameAddressVersions[] = {
+        1'26'00'02,     // 1.26.0b.
+    };
     // The server doesn't send the version request to the clients of keys to 1.26.4 (CClientLog.cpp).
     constexpr dword kdwLastWithoutVersion = 1'26'04'00;
     // The order of the address in 0xA8: the clients read it reversed from 3.0.8s (CFakeClient.cpp). The login server
@@ -143,6 +148,28 @@ TEST_SUITE("Fixture encrypted login")
             REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
             REQUIRE(client.ConnectGame());
             CHECK(client.GetNetState()->getCryptVersion() == dwVersion);
+            REQUIRE(client.GetCharList().vStarts.size() > start.GetIndex());
+            CHECK(client.GetCharList().vStarts[start.GetIndex()].sName == "fixture inn");
+            CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+        }
+    }
+
+    TEST_CASE("The relay of an encrypted client to the address of the login server: 0x91 on the same connection")
+    {
+        // The client keeps its connection, and sends 0x91 alone, with the game cipher: the server decrypts it as the
+        //  first packet after the relay (CCrypto::RelayGameCryptStart).
+        CTestCryptKeysScope keys;
+        CTestRunModeScope run;
+        CTestStartLocScope start("fixture area", "fixture inn", CTestEngine::Point(150, 150));
+
+        for (const dword dwVersion : kdwSameAddressVersions)
+        {
+            CAPTURE(dwVersion);
+            CFakeClient client(dwVersion, CFakeClient::Unconnected{true, true});
+            REQUIRE(client.ConnectLogin());
+            REQUIRE(!client.GetServerList().empty());
+            REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
+            REQUIRE(client.ConnectGame());
             REQUIRE(client.GetCharList().vStarts.size() > start.GetIndex());
             CHECK(client.GetCharList().vStarts[start.GetIndex()].sName == "fixture inn");
             CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
