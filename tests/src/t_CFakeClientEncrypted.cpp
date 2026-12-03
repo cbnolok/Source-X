@@ -312,6 +312,58 @@ TEST_SUITE("Fixture encrypted login")
         }
     }
 
+    TEST_CASE("The char list of an account of 7 chars: the slots each client holds, with the first chars")
+    {
+        // The clients read 5 slots to 4.0.2a whatever the count, then the count but at least 5, into the slots they
+        //  hold: 5 in 4.0.3a, 6 from 4.0.3b, 7 from 6.0.4.0 (CFakeClient.cpp). The server lists the first chars of the
+        //  account in them (none played yet).
+        CTestCryptKeysScope keys;
+        CTestRunModeScope run;
+        const CPointMap pt = CTestEngine::Point(150, 150);
+        CTestStartLocScope start("fixture area", "fixture inn", pt);
+        CTestEngine::CharDef(CREID_MAN);
+        const dword uiObjs = CObjBase::sm_iCount;
+
+        const std::pair<dword, size_t> aExpected[] = {
+            {1'25'35'00, 5}, {1'26'00'00, 5}, {2'00'00'03, 5}, {3'00'08'17, 5}, {4'00'03'01, 5},
+            {4'00'03'02, 6}, {6'00'03'01, 6}, {6'00'04'00, 7}, {CFakeClient::kdwDefaultVersion, 7},
+        };
+        for (const auto& [dwVersion, uiSlots] : aExpected)
+        {
+            CAPTURE(dwVersion);
+            {
+                CFakeClient client(dwVersion, CFakeClient::Unconnected{true});
+                CAccount* pAccount = client.GetAccount();
+                pAccount->SetMaxChars(MAX_CHARS_PER_ACCT);
+                for (byte i = 0; i < MAX_CHARS_PER_ACCT; ++i)
+                {
+                    CChar* pChar = CChar::CreateBasic(CTestEngine::CharDef(CREID_MAN));
+                    REQUIRE(pChar != nullptr);
+                    pChar->SetName(("fixture char " + std::to_string(i)).c_str());
+                    REQUIRE(pChar->SetPlayerAccount(pAccount));
+                    REQUIRE(pChar->MoveToChar(pt));
+                }
+                REQUIRE(pAccount->m_Chars.GetCharCount() == MAX_CHARS_PER_ACCT);
+
+                REQUIRE(client.ConnectLogin());
+                REQUIRE(client.SelectServer(client.GetServerList().front().wIndex));
+                REQUIRE(client.ConnectGame());
+                const CFakeClient::CharList& list = client.GetCharList();
+                REQUIRE(list.vNames.size() == uiSlots);
+                for (size_t i = 0; i < uiSlots; ++i)
+                {
+                    const CChar* pChar = CUID(pAccount->m_Chars.GetChar(i)).CharFind();
+                    REQUIRE(pChar != nullptr);
+                    CHECK(list.vNames[i] == pChar->GetName());
+                }
+                REQUIRE(list.vStarts.size() > start.GetIndex());
+                CHECK(list.vStarts[start.GetIndex()].sName == "fixture inn");
+                CHECK_MESSAGE(client.GetDesyncs().empty(), Join(client.GetDesyncs()));
+            }
+            CHECK(CObjBase::sm_iCount == uiObjs);
+        }
+    }
+
     TEST_CASE("The login of an encrypted client: the server without its keys refuses it as unencrypted")
     {
         CTestRunModeScope run;

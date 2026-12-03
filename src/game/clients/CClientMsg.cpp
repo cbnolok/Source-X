@@ -1586,6 +1586,30 @@ void CClient::addBookPage( const CItem * pBook, word wPage, word wCount ) const
 	new PacketBookPageContent(this, pBook, wPage, wCount );
 }
 
+// The slots of the char list (0xA9, 0x86) a classic client holds: 5 to 4.0.3a, 6 from 4.0.3b, 7 from 6.0.4.0. The clients
+//  read 5 to 4.0.2a, whatever the count (1.26.0 at 0x0048f9d0, 3.0.8q at 0x00423d90), then the count but at least 5,
+//  into the slots they hold (4.0.3a at 0x00428890, 4.0.6 at 0x00427ec6, 6.0.14.3 at 0x004367a0): more overwrite what
+//  follows them in the client. The KR and enhanced clients aren't checked, nor the clients of an unknown version.
+static uint GetCharListSlots(const CNetState* pNetState, const CAccount* pAccount)
+{
+	if (pNetState->isClientKR() || pNetState->isClientEnhanced())
+		return MAX_CHARS_PER_ACCT;
+	// The version of the connection. In the login to the game server (Setup_ListReq) it isn't passed to it yet: the one
+	//  the login server left in the account (xProcessClientSetup), as PacketCharacterList reads it.
+	dword dwVersion = pNetState->getReportedVersion() ? pNetState->getReportedVersion() : pNetState->getCryptVersion();
+	if (dwVersion == 0)
+		dwVersion = (dword)pAccount->m_TagDefs.GetKeyNum("reportedcliver");
+	if (dwVersion == 0)
+		dwVersion = (dword)pAccount->m_TagDefs.GetKeyNum("clientversion");
+	if (dwVersion == 0)
+		return MAX_CHARS_PER_ACCT;
+	if (dwVersion < MINCLIVER_CHARLIST6)
+		return 5;
+	if (dwVersion < MINCLIVER_CHARLIST7)
+		return 6;
+	return MAX_CHARS_PER_ACCT;
+}
+
 uint CClient::Setup_FillCharList(Packet* pPacket, const CChar * pCharFirst)
 {
 	ADDTOCALLSTACK("CClient::Setup_FillCharList");
@@ -1606,8 +1630,10 @@ uint CClient::Setup_FillCharList(Packet* pPacket, const CChar * pCharFirst)
 		++count;
 	}
 
+	// No more chars than the slots the client holds: the first ones of the account (after the last played).
 	const size_t iAcctCharCount = pAccount->m_Chars.GetCharCount(), iAcctMaxChars = pAccount->GetMaxChars();
-	const uint iMax = (uint)minimum(maximum(iAcctCharCount,iAcctMaxChars), MAX_CHARS_PER_ACCT);
+	const size_t iSlots = GetCharListSlots(GetNetState(), pAccount);
+	const uint iMax = (uint)minimum(minimum(maximum(iAcctCharCount,iAcctMaxChars), MAX_CHARS_PER_ACCT), iSlots);
 
 	uint iQty = (uint)iAcctCharCount;
 	if (iQty > iMax)

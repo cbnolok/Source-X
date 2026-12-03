@@ -712,6 +712,8 @@ enum RACE_TYPE		// character race, used in new character creation (0x8D) and sta
 // client versions (behaviours)
 #define MINCLIVER_CHECKWALKCODE		 1260000	// minimum client to send the walk crypt code (fastwalk prevention, obsolete) in 0x02: 3 bytes before
 #define MINCLIVER_PADCHARLIST		 3000010	// minimum client to pad character list to at least 5 characters
+#define MINCLIVER_CHARLIST6			 4000302	// minimum client to hold 6 slots in the character list (4.0.3b): 5 before
+#define MINCLIVER_CHARLIST7			 6000400	// minimum client to hold 7 slots in the character list (6.0.4.0)
 #define MINCLIVER_AUTOASYNC			 4000000	// minimum client to auto-enable async networking
 #define MINCLIVER_NOTOINVUL			 4000000	// minimum client required to view noto_invul health bar
 #define MINCLIVER_SKILLCAPS			 4000000	// minimum client to send skill caps in 0x3A packet
